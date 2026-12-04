@@ -63,7 +63,7 @@ void safety_monitor_init(void) {
     g_safety.tire_monitor.baseline_rr = 1.0f;
 
     // Try loading SD card custom cameras
-    safety_camera_load_sd("sdmc:/3ds/jetta_telemetry_pro_v2_5/cameras.csv");
+    safety_camera_load_sd("sdmc:/3ds/jetta_telemetry_pro_v3_0/cameras.csv");
 }
 
 void safety_monitor_cleanup(void) {

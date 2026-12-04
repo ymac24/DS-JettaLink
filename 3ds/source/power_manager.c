@@ -8,7 +8,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#define POWER_CONFIG_PATH "sdmc:/3ds/jetta_telemetry_pro_v2_5/power_saver.cfg"
+#define POWER_CONFIG_PATH "sdmc:/3ds/jetta_telemetry_pro_v3_0/power_saver.cfg"
 
 power_manager_state_t g_power;
 
@@ -101,6 +101,8 @@ static void capture_snapshot_from_config(const layout_config_t* cfg) {
     g_power.snapshot.black_ice_enabled          = cfg->black_ice_enabled;
     g_power.snapshot.grade_advisor_enabled      = cfg->grade_advisor_enabled;
     g_power.snapshot.bottom_half_rate_enabled   = cfg->bottom_half_rate_enabled;
+    g_power.snapshot.music_receiver_enabled     = cfg->music_receiver_enabled;
+    g_power.snapshot.spotify_remote_enabled     = cfg->spotify_remote_enabled;
 }
 
 static void restore_snapshot_to_config(layout_config_t* cfg) {
@@ -124,6 +126,8 @@ static void restore_snapshot_to_config(layout_config_t* cfg) {
     cfg->black_ice_enabled          = g_power.snapshot.black_ice_enabled;
     cfg->grade_advisor_enabled      = g_power.snapshot.grade_advisor_enabled;
     cfg->bottom_half_rate_enabled   = g_power.snapshot.bottom_half_rate_enabled;
+    cfg->music_receiver_enabled     = g_power.snapshot.music_receiver_enabled;
+    cfg->spotify_remote_enabled     = g_power.snapshot.spotify_remote_enabled;
 }
 
 static void apply_power_policy_to_config(layout_config_t* cfg) {
@@ -159,6 +163,8 @@ static void apply_power_policy_to_config(layout_config_t* cfg) {
 
     if (g_power.policy.disable_config_sync) {
         cfg->config_sync_server_enabled = false;
+        cfg->music_receiver_enabled     = false;
+        cfg->spotify_remote_enabled     = false;
     }
 
     if (g_power.policy.throttle_bottom_screen) {
@@ -576,6 +582,8 @@ bool power_saver_load_from_sd(void) {
         else if (sscanf(line, "snap_ice=%d", &ival) == 1)     g_power.snapshot.black_ice_enabled = (ival != 0);
         else if (sscanf(line, "snap_grd=%d", &ival) == 1)     g_power.snapshot.grade_advisor_enabled = (ival != 0);
         else if (sscanf(line, "snap_btm=%d", &ival) == 1)     g_power.snapshot.bottom_half_rate_enabled = (ival != 0);
+        else if (sscanf(line, "snap_mrx=%d", &ival) == 1)     g_power.snapshot.music_receiver_enabled = (ival != 0);
+        else if (sscanf(line, "snap_spr=%d", &ival) == 1)     g_power.snapshot.spotify_remote_enabled = (ival != 0);
     }
 
     fclose(f);
@@ -586,7 +594,7 @@ bool power_saver_save_to_sd(void) {
     FILE* f = fopen(POWER_CONFIG_PATH, "w");
     if (!f) return false;
 
-    fprintf(f, "# Jetta 3DS Pro V2.5 Power Saver & Hardware Profile\n");
+    fprintf(f, "# Jetta 3DS Pro V3.0 Power Saver & Hardware Profile\n");
     fprintf(f, "hw_selected=%d\n", g_power.hw_model_selected ? 1 : 0);
     fprintf(f, "hw_model=%d\n", (int)g_power.hw_model);
     fprintf(f, "pwr_active=%d\n", g_power.power_saver_active ? 1 : 0);
@@ -620,6 +628,8 @@ bool power_saver_save_to_sd(void) {
     fprintf(f, "snap_ice=%d\n", g_power.snapshot.black_ice_enabled ? 1 : 0);
     fprintf(f, "snap_grd=%d\n", g_power.snapshot.grade_advisor_enabled ? 1 : 0);
     fprintf(f, "snap_btm=%d\n", g_power.snapshot.bottom_half_rate_enabled ? 1 : 0);
+    fprintf(f, "snap_mrx=%d\n", g_power.snapshot.music_receiver_enabled ? 1 : 0);
+    fprintf(f, "snap_spr=%d\n", g_power.snapshot.spotify_remote_enabled ? 1 : 0);
 
     fclose(f);
     return true;

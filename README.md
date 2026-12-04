@@ -1,10 +1,34 @@
-# Volkswagen Jetta SE (2.5L 07K / Aisin 09G) — 3DS Telemetry Pro V2.5 (Optimization & Power Saver Edition)
+# Volkswagen Jetta SE (2.5L 07K / Aisin 09G) — 3DS Telemetry Pro V3.0 (Zero-Switch Connected Media Edition)
 
-A complete, heavily optimized in-car live telemetry, diagnostics, navigation, audio, sound synthesis, safety radar, brake thermal physics, powertrain health analytics, hardware-tailored 60 FPS tuning, and persistent Power Saver suite running on **Nintendo Old 3DS / 2DS** and **New 3DS / New 2DS XL**, communicating over 50Hz binary UDP with the **ESP32 CAN + GPS bridge** tapped into the 2013 Volkswagen Jetta SE powertrain CAN bus.
+A complete, heavily optimized in-car live telemetry, diagnostics, navigation, connected media, wireless DRM-free music streaming, official Spotify remote control, sound synthesis, safety radar, brake thermal physics, powertrain health analytics, hardware-tailored 60 FPS tuning, and persistent Power Saver suite running on **Nintendo Old 3DS / 2DS** and **New 3DS / New 2DS XL**, communicating over 50Hz binary UDP with the **ESP32 `WIFI_AP_STA` Dual-Mode CAN + GPS + Media Bridge** tapped into the 2013 Volkswagen Jetta SE powertrain CAN bus.
 
 ---
 
-## ⚡ What's New in Pro V2.5 (The Optimization Version)
+## 🚀 What's New in Pro V3.0 (Zero-Switch Connected Media Edition)
+
+> **Strict Opt-In Design:** Both **Option 1 (Wireless SD Music Receiver `:8081`)** and **Option 2 (Official Spotify Remote HUD `:35556/:35557`)** are **OFF by default** on both the 3DS and ESP32, add **0% idle CPU/network overhead** when disabled, and are automatically paused/restored by Power Saver.
+
+### 1. Zero-Network-Juggling Architecture (`ESP32 WIFI_AP_STA` Dual Mode)
+- **3DS Never Switches Wi-Fi:** Your Nintendo 3DS stays permanently locked onto `VW_JETTA_CAN` (`192.168.4.1`).
+- **ESP32 Auto-Joins Upstream:** On Core 0, the ESP32 automatically joins **Slot A (Home Wi-Fi)** in the driveway/garage (exposing `http://jetta3ds.local` via mDNS) or **Slot B (Phone Hotspot)** while driving — while Core 1 maintains uninterrupted 50Hz CAN + GPS telemetry on `UDP :35555`.
+- **Factory VW Jetta Bluetooth + Mobile Data Stay 100% Intact:**
+  - **While Driving (Option 2 — Official Spotify Remote):** Your phone stays paired to the **2013 VW Jetta's factory Bluetooth** for Spotify audio and keeps **full 4G/5G mobile data** because **your phone does NOT join `VW_JETTA_CAN`**. Instead, your phone turns on **Personal Hotspot** (which can be automated via iOS Shortcuts or Android Modes & Routines whenever your phone connects to `VW PHONE` Bluetooth!), and the **ESP32 joins your phone's hotspot** to relay Spotify Web API metadata & commands to the 3DS.
+  - **At Home / Driveway (Option 1 — Wireless Music Upload):** Your PC or phone stays on your **Home Wi-Fi** (full internet!). The ESP32 joins your Home Wi-Fi and advertises `http://jetta3ds.local/music` — drop your DRM-free audio files straight onto `sdmc:/music/` with zero network switching and without removing the 3DS SD card.
+  - **One-Time 60-Second Initial Setup:** Only once, connect your phone/PC to `VW_JETTA_CAN` (`volkswagen`) and open `http://192.168.4.1/wifi` to save your Home Wi-Fi & Phone Hotspot credentials in ESP32 NVS flash (and optionally `http://192.168.4.1/spotify` to pair the official Spotify OAuth 2.0 PKCE remote).
+
+### 2. Option 1 — Wireless DRM-Free Music Uploader + Native NDSP WAV Streaming (OFF by Default)
+- **Browser Client-Side Auto-Conversion (`http://jetta3ds.local/music`):** Drag and drop your legally owned DRM-free `.mp3`, `.wav`, `.ogg`, or `.flac` files. The browser uses the standard **Web Audio API (`decodeAudioData`)** to convert them client-side into **16-bit 44.1 kHz stereo `.wav`** in ~1 second before streaming chunks through the ESP32 directly to the 3DS `TCP :8081` receiver (`media_bridge.c`).
+- **Path-Sanitized Streaming Receiver (`media_bridge.c`):** Non-blocking 8 KB chunk writer on the Core 1 worker thread writes directly to `sdmc:/music/<sanitized>.wav`, shows live upload progress on the Jukebox HUD, and automatically calls `audio_rescan_sd_music()` upon completion.
+- **Real Double-Buffered NDSP Channel 0 WAV Player (`audio_player.c`):** Streams genuine 16-bit PCM stereo/mono `.wav` audio from `sdmc:/music/` via two 32 KB `linearAlloc` buffers on Core 1 (<1% CPU) while preserving Front-Left-only driver alert ducking.
+
+### 3. Option 2 — Official Spotify Web API Remote Controller & Now Playing HUD (OFF by Default)
+- **100% Official API (Zero DRM Bypass):** Uses official Spotify OAuth 2.0 PKCE (`accounts.spotify.com` + `api.spotify.com/v1/me/player/*`) on ESP32 Core 0. Audio stays natively inside the official Spotify app on your phone over your Jetta's factory Bluetooth.
+- **Unified Auto-Fallback Controls (`AUTO` / `SPOTIFY` / `SD LOCAL`):** View live track title, artist, album, and progress bar in `LAYOUT_JUKEBOX_HUD`, `SPLIT_PANE_JUKEBOX_MEDIA`, and `TAB_JUKEBOX_SYNTH`. Pressing Play/Pause, Next, Prev, or Volume on the 3DS (including cross-page physical button mappings and Gravel GUI) controls Spotify automatically when active and falls back seamlessly to local SD WAV playback when offline.
+- **QR Config Protocol `VW30:`:** Backward compatible with `VW25:`, `VW24:`, and `VW23:` QR strings, encoding Option 1, Option 2, and Media Source Mode in `ext_flags`.
+
+---
+
+## ⚡ Optimization & Power Saver Foundation (Carried Forward from Pro V2.5)
 
 ### 0a. First-Boot Hardware Selector (Old 3DS 60FPS vs New 3DS Full Spec)
 - On first launch (`hw_selected=0`), displays a touch/key selector showing your auto-detected console model (`APT_CheckNew3DS`):
@@ -22,7 +46,7 @@ A complete, heavily optimized in-car live telemetry, diagnostics, navigation, au
 - **Sensor, GPS & RTC Overhead Reduction:** Added a `0.01 deg` (~3,640 ft) lat/lon bounding-box pre-filter and cached bearing in `safety_monitor.c`; cached solar elevation for 5000 ms in `day_night_adapter.c`; throttled `localtime()` RTC polling to 1 Hz in `main.c`; gated inactive background updates out of the loop; physically disabled 3DS Accelerometer/Gyroscope clocks via `HIDUSER_DisableGyroscope`/`HIDUSER_DisableAccelerometer` whenever Dead-Reckoning is OFF; and skipped unchanged bottom-screen GPU transfers when idle under 30Hz throttling (`power_should_render_bottom`).
 
 ### 0c. Persistent Power Saver Menu, FPS/UPS Limiter, Auto-Dim, Parked Sleep & 1/4 Battery Prompt
-- Dedicated **`PWR` (`TAB_POWER`)** tab saved persistently to `sdmc:/3ds/jetta_telemetry_pro_v2_5/power_saver.cfg`:
+- Dedicated **`PWR` (`TAB_POWER`)** tab saved persistently to `sdmc:/3ds/jetta_telemetry_pro_v3_0/power_saver.cfg`:
   - **Single-Button Master Toggle + Reversible Snapshot (`power_snapshot_t`):** Tapping `POWER SAVER` ON saves a complete persistent snapshot of your active settings to SD and suspends background features while keeping user-facing **Navigation, Turn Callouts, Speed Limit, Camera Radar, and Front-Left Alerts ON**. Tapping OFF restores every original setting—even across console reboots.
   - **Frame Rate / Update Rate Limiter (`power_cycle_fps_limit`):** Cycle between **`Unlimited`**, **`50 FPS/UPS`**, **`25 FPS/UPS`**, **`10 FPS/UPS`**, and **`5 FPS/UPS`** inside Power Saver (`gspWaitForVBlank()` sleep pacing with instant wake on button/touch input).
   - **8 Customizable Power Policies:** Toggle `BG Diags OFF`, `3D & Mii OFF`, `Eng Synth OFF`, `3DS IMU OFF`, `Dim Btm LCD` (dims bottom backlight via `GSPLCD_SetBrightnessRaw` after 8s idle, restores on touch/exit), `Parked 5FPS` (drops to **5 FPS** after 45s at `RPM < 50` and `Speed < 1 MPH`, wakes immediately on engine start/motion/touch), `Btm 30Hz Idle`, and `1/4 Batt Prompt`.
@@ -107,8 +131,8 @@ All instructions and callouts are engineered for maximum legibility and accessib
 
 ### 4. Comprehensive QR Code Architecture (100% Feature Serialization)
 The `TAB_SHARE_QR` tab provides bidirectional QR code sharing encoding **EVERY** feature in the application:
-- **`VW25:` Unified Payload Protocol:**
-  - Encodes **25 structured fields** containing all system features, hardware profile, and power saver preferences (backward compatible with `VW24:` and legacy `VW23:` strings):
+- **`VW30:` Unified Payload Protocol:**
+  - Encodes **25 structured fields** containing all system features, hardware profile, power saver, and V3.0 connected media preferences (backward compatible with `VW25:`, `VW24:`, and legacy `VW23:` strings):
     - **Layout & Appearance:** Current style (0–13), theme (0–9), units (Imperial/Metric), connection mode.
     - **6 Continuous Scale Factors:** Dial gauge scale, card tile scale, text scale, 3D Jetta chassis scale, race shift LED scale, satellite map zoom/scale.
     - **32-Bit Feature Mask + Extended Headroom Mask (`ext_flags`):** Camera radar, tire monitor, hypermiling guy, sound synthesizer master, all 9 individual synth layers (BOV, pops, shift fart, supercharger, wastegate flutter, dogbox whine, anti-lag, tire squeal, touge chime), Waze speed limit, 09G shift flare analyzer, 07K carbon check, 5-cyl octane adaptation, cold fluid protection, brake thermal model, smart SD ducking, corner advisory, voice prompts master, turn speed advisory switch, accessibility high contrast, **Black Ice warning (`black_ice_en`)**, **Grade/Gear advisor (`grade_advisor_en`)**, **Stereoscopic 3D depth layering (`stereo_3d_depth`)**, **Gravel GUI (`gravel_gui`)**, **Front-Left-only driver alerts (`driver_fl_only`)**, **Sensor-Fused Dead-Reckoning (`dead_reck`)**, **Battery/Alternator Monitor (`batt_mon`)**, **True 3D Map Camera (`map_3d_cam`)**, plus extended flags (`auto_zoom`, `auto_day_night`, `config_sync_persist`, and `config_sync_en` when persisted).
@@ -116,8 +140,8 @@ The `TAB_SHARE_QR` tab provides bidirectional QR code sharing encoding **EVERY**
     - **Acoustic & Diagnostic Configuration:** Sound synth tone mode profile, master synth volume, speed limit source mode (Auto/Manual) and manual limit value, and navigation verbosity level (0–4).
     - **Gauge Slot PID Matrix, Split Panes & Auto Day/Night Themes:** Full 32-bit packing of all 8 customizable gauge slot OBD-II PIDs, Left/Right Split-Pane module selections (`split_left_pane`, `split_right_pane`), plus user-selectable Day and Night auto-themes (`auto_day_theme`, `auto_night_theme`).
 - **Instant Live Synchronization:**
-  - Upon scanning with the 3DS camera or importing from SD card (`sdmc:/3ds/jetta_telemetry_pro_v2_4/import_qr.txt`), `layout_apply_to_subsystems()` instantly updates all live engine, transmission, audio, and visual subsystems without requiring an application restart.
-  - Automatically saves the imported configuration to `sdmc:/3ds/jetta_telemetry_pro_v2_4/layout.cfg`.
+  - Upon scanning with the 3DS camera or importing from SD card (`sdmc:/3ds/jetta_telemetry_pro_v3_0/import_qr.txt`), `layout_apply_to_subsystems()` instantly updates all live engine, transmission, audio, and visual subsystems without requiring an application restart.
+  - Automatically saves the imported configuration to `sdmc:/3ds/jetta_telemetry_pro_v3_0/layout.cfg`.
 - **Dynamic Display Scaling:**
   - Automatically sizes and centers the QR code on the 320x240 bottom screen with proper quiet zone padding.
   - One-tap anywhere on the screen cleanly dismisses the QR code display or scanner.

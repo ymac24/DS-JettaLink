@@ -17,6 +17,7 @@ typedef struct {
     char artist[64];
     char album[64];
     uint32_t duration_sec;
+    bool is_wav_streamable;
 } audio_track_t;
 
 typedef struct {
@@ -25,6 +26,7 @@ typedef struct {
     bool is_paused;
     bool shuffle;
     bool repeat;
+    bool wav_stream_active;
 
     int current_track_idx;
     int total_tracks;
@@ -43,9 +45,11 @@ typedef struct {
 
 void audio_init(void);
 void audio_cleanup(void);
-void audio_update(void); // Call each frame
+void audio_update(void);        // Call each frame on Core 0
+void audio_stream_refill(void); // Non-blocking double-buffer NDSP WAV refill (Core 1 worker)
+void audio_rescan_sd_music(void);
 
-// Media Controls
+// Media Controls (auto-routes to Spotify Remote when active, else local SD WAV player)
 void audio_play(void);
 void audio_pause(void);
 void audio_toggle(void);
@@ -59,6 +63,13 @@ void audio_toggle_repeat(void);
 void audio_set_volume(float vol);
 void audio_adjust_volume(float delta);
 audio_track_t* audio_get_current_track(void);
+
+// Unified Now-Playing Display Helpers (Spotify Remote OR SD Jukebox)
+const char* audio_get_display_title(void);
+const char* audio_get_display_artist(void);
+bool        audio_is_active_playing(void);
+uint32_t    audio_get_display_progress_sec(void);
+uint32_t    audio_get_display_duration_sec(void);
 
 // Audio Ducking Controls
 void audio_duck_start(void);

@@ -2,6 +2,8 @@
 #include "telemetry.h"
 #include "sound_synth.h"
 #include "trip_logger.h"
+#include "audio_player.h"
+#include "media_bridge.h"
 #include <string.h>
 
 static Thread    s_worker_thread = NULL;
@@ -34,6 +36,8 @@ static void worker_thread_entry(void* arg) {
         LightLock_Unlock(&s_worker_lock);
 
         synth_update(rpm, throttle_pct, map_kpa, gear, speed_mph, lat_g);
+        audio_stream_refill();
+        media_bridge_update();
         trip_logger_flush_if_needed();
 
         svcSleepThread(parked ? 100000000ULL : 16000000ULL);

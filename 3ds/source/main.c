@@ -25,6 +25,7 @@
 #include "power_manager.h"
 #include "trip_logger.h"
 #include "worker_thread.h"
+#include "media_bridge.h"
 #include "ui.h"
 #include "qr_manager.h"
 
@@ -43,13 +44,14 @@ int main(int argc, char* argv[]) {
     C3D_RenderTarget* top_right = C2D_CreateScreenTarget(GFX_TOP, GFX_RIGHT);
     C3D_RenderTarget* bottom    = C2D_CreateScreenTarget(GFX_BOTTOM, GFX_LEFT);
 
-    // Initialize all Pro V2.5 subsystems
+    // Initialize all Pro V3.0 subsystems
     theme_init();
     ui_init();
     qr_manager_init();
     telemetry_init();
     nav_init();
     audio_init();
+    media_bridge_init();
     synth_init();
     safety_monitor_init();
     fuel_coach_init();
@@ -192,6 +194,8 @@ int main(int argc, char* argv[]) {
             worker_thread_post_synth_inputs(rpm, throttle_pct, map_kpa, current_gear, speed_mph, lat_g);
         } else {
             synth_update(rpm, throttle_pct, map_kpa, current_gear, speed_mph, lat_g);
+            audio_stream_refill();
+            media_bridge_update();
         }
         safety_monitor_update(nav_lat, nav_lon, speed_mph, nav_hdg, ws_fl, ws_fr, ws_rl, ws_rr, steering_deg);
         speed_limit_update(speed_mph, nav_lat, nav_lon);
@@ -256,7 +260,7 @@ int main(int argc, char* argv[]) {
         // Mii Co-Pilot animation update (only when visible)
         if (g_mii.mode != MII_MODE_OFF) {
             int nav_turn = g_nav.is_navigating ? g_nav.turn_direction : 0;
-            bool music_playing = g_audio.is_playing;
+            bool music_playing = audio_is_active_playing();
             mii_copilot_update(lat_g, lon_g, speed_mph, rpm, nav_turn, music_playing,
                                doors_mask, seatbelt_latched, headlights_on, hour, dt_sec);
         }
@@ -316,6 +320,7 @@ int main(int argc, char* argv[]) {
     fuel_coach_cleanup();
     safety_monitor_cleanup();
     synth_cleanup();
+    media_bridge_cleanup();
     audio_cleanup();
     nav_cleanup();
     telemetry_cleanup();

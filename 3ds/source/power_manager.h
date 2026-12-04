@@ -69,6 +69,8 @@ typedef struct {
     bool    black_ice_enabled;
     bool    grade_advisor_enabled;
     bool    bottom_half_rate_enabled;
+    bool    music_receiver_enabled;
+    bool    spotify_remote_enabled;
 } power_snapshot_t;
 
 typedef struct {

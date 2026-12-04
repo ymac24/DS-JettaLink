@@ -1,5 +1,6 @@
 #include "ui.h"
 #include "qr_manager.h"
+#include "media_bridge.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
@@ -551,17 +552,23 @@ static void render_split_pane_module(split_pane_module_t mod, float x, float y, 
         }
 
         case SPLIT_PANE_JUKEBOX_MEDIA: {
-            audio_track_t* trk = audio_get_current_track();
-            draw_label(x + 8.0f + dx_mid, body_y + 16.0f, 0.5f, 0.38f, pal->text_primary, trk ? trk->title : "SD Jukebox");
-            draw_label(x + 8.0f + dx_mid, body_y + 42.0f, 0.5f, 0.32f, pal->needle_color, trk ? trk->artist : "3.5mm Car AUX");
+            bool sp = media_bridge_is_spotify_active();
+            bool playing = audio_is_active_playing();
+            draw_label(x + 8.0f + dx_mid, body_y + 4.0f, 0.5f, 0.28f,
+                       sp ? C2D_Color32(30, 215, 96, 255) : C2D_Color32(0, 210, 255, 255),
+                       sp ? "[SPOTIFY REMOTE]" : "[SD JUKEBOX]");
+            draw_label(x + 8.0f + dx_mid, body_y + 20.0f, 0.5f, 0.36f, pal->text_primary, audio_get_display_title());
+            draw_label(x + 8.0f + dx_mid, body_y + 44.0f, 0.5f, 0.30f, pal->needle_color, audio_get_display_artist());
             char st_s[48], sy_s[48];
-            snprintf(st_s, sizeof(st_s), "STATE: %s | VOL %.0f%%",
-                     g_audio.is_playing ? "PLAYING" : "PAUSED", g_audio.volume * 100.0f);
+            snprintf(st_s, sizeof(st_s), "STATE: %s | VOL %d%%",
+                     playing ? "PLAYING" : "PAUSED",
+                     sp ? (int)g_media_bridge.spotify.volume_pct : (int)(g_audio.volume * 100.0f));
             snprintf(sy_s, sizeof(sy_s), "SYNTH: %s", g_synth.enabled ? synth_get_tone_name(g_synth.tone_mode) : "OFF");
-            draw_label(x + 8.0f + dx_fg, body_y + 80.0f, 0.55f, 0.30f, g_audio.is_playing ? C2D_Color32(0, 230, 120, 255) : pal->warn_color, st_s);
-            draw_label(x + 8.0f + dx_mid, body_y + 110.0f, 0.5f, 0.28f, pal->text_secondary, sy_s);
-            draw_label(x + 8.0f + dx_mid, body_y + 136.0f, 0.5f, 0.27f, C2D_Color32(0, 210, 255, 255),
-                       cfg->driver_alerts_front_left_only ? "AUDIO DUCKING: FRONT-LEFT ONLY" : "AUDIO DUCKING: STEREO");
+            draw_label(x + 8.0f + dx_fg, body_y + 78.0f, 0.55f, 0.30f, playing ? C2D_Color32(0, 230, 120, 255) : pal->warn_color, st_s);
+            draw_label(x + 8.0f + dx_mid, body_y + 106.0f, 0.5f, 0.28f, pal->text_secondary, sy_s);
+            draw_label(x + 8.0f + dx_mid, body_y + 132.0f, 0.5f, 0.26f, C2D_Color32(0, 210, 255, 255),
+                       g_media_bridge.upload_in_progress ? g_media_bridge.status_str :
+                       (cfg->driver_alerts_front_left_only ? "AUDIO DUCKING: FRONT-LEFT ONLY" : "AUDIO DUCKING: STEREO"));
             break;
         }
 
@@ -678,20 +685,46 @@ void ui_render_top_screen(gfxScreen_t screen, gfx3dSide_t side) {
             break;
 
         case LAYOUT_JUKEBOX_HUD: {
-            // Top Half: Jukebox Track Card
+            // Top Half: Unified Connected Media & SD Jukebox Track Card (Pro V3.0)
             C2D_DrawRectSolid(10.0f, 10.0f, 0.2f, 380.0f, 150.0f, pal->dial_face);
             C2D_DrawRectSolid(10.0f, 10.0f, 0.15f, 380.0f, 3.0f, pal->cluster_bezel);
 
-            audio_track_t* trk = audio_get_current_track();
-            draw_label(30.0f, 30.0f, 0.5f, 0.65f, pal->text_primary, trk ? trk->title : "SD Jukebox");
-            draw_label(30.0f, 58.0f, 0.5f, 0.50f, pal->needle_color, trk ? trk->artist : "3.5mm Car AUX Output");
-            draw_label(30.0f, 82.0f, 0.5f, 0.42f, pal->text_secondary, trk ? trk->album : "VW 07K 2.5L Sound Stage");
+            bool sp = media_bridge_is_spotify_active();
+            bool playing = audio_is_active_playing();
+            u32 badge_col = sp ? C2D_Color32(24, 150, 68, 255) : C2D_Color32(0, 120, 160, 255);
+            C2D_DrawRectSolid(260.0f, 18.0f, 0.25f, 120.0f, 18.0f, badge_col);
+            draw_label(266.0f, 20.0f, 0.5f, 0.32f, C2D_Color32(255, 255, 255, 255),
+                       sp ? "SPOTIFY REMOTE" : "SD JUKEBOX");
 
-            // Sound Synth Status Line
-            char syn_buf[64];
-            snprintf(syn_buf, sizeof(syn_buf), "Sound Synth: %s [Profile: Group B 5-Cyl] Ch: 1",
-                     g_synth.enabled ? "ACTIVE" : "OFF");
-            draw_label(30.0f, 115.0f, 0.5f, 0.40f, g_synth.enabled ? C2D_Color32(0, 230, 120, 255) : pal->text_secondary, syn_buf);
+            audio_track_t* trk = audio_get_current_track();
+            const char* album_str = sp ? (g_media_bridge.spotify.album[0] ? g_media_bridge.spotify.album : "Official Spotify Web API")
+                                       : (trk ? trk->album : "VW 07K 2.5L Sound Stage");
+            draw_label(24.0f, 24.0f, 0.5f, 0.58f, pal->text_primary, audio_get_display_title());
+            draw_label(24.0f, 52.0f, 0.5f, 0.46f, pal->needle_color, audio_get_display_artist());
+            draw_label(24.0f, 74.0f, 0.5f, 0.36f, pal->text_secondary, album_str);
+
+            // Track Progress Bar
+            uint32_t prog = audio_get_display_progress_sec();
+            uint32_t dur  = audio_get_display_duration_sec();
+            float frac = (dur > 0) ? ((float)prog / (float)dur) : 0.0f;
+            if (frac > 1.0f) frac = 1.0f;
+            C2D_DrawRectSolid(24.0f, 98.0f, 0.25f, 270.0f, 8.0f, C2D_Color32(30, 36, 48, 255));
+            C2D_DrawRectSolid(24.0f, 98.0f, 0.30f, 270.0f * frac, 8.0f,
+                              sp ? C2D_Color32(30, 215, 96, 255) : pal->needle_color);
+            char tm_buf[32];
+            snprintf(tm_buf, sizeof(tm_buf), "%lu:%02lu / %lu:%02lu %s",
+                     (unsigned long)(prog / 60), (unsigned long)(prog % 60),
+                     (unsigned long)(dur / 60), (unsigned long)(dur % 60),
+                     playing ? ">" : "||");
+            draw_label(300.0f, 94.0f, 0.5f, 0.32f, pal->text_primary, tm_buf);
+
+            // Sound Synth + Wireless Bridge Status Line
+            char syn_buf[72];
+            snprintf(syn_buf, sizeof(syn_buf), "Synth: %s | %s",
+                     g_synth.enabled ? "ON" : "OFF", g_media_bridge.status_str);
+            draw_label(24.0f, 120.0f, 0.5f, 0.36f,
+                       g_media_bridge.upload_in_progress ? C2D_Color32(0, 220, 255, 255) :
+                       (g_synth.enabled ? C2D_Color32(0, 230, 120, 255) : pal->text_secondary), syn_buf);
 
             // Bottom Half: Quick Engine Strip
             C2D_DrawRectSolid(10.0f, 170.0f, 0.2f, 380.0f, 60.0f, pal->dial_face);
@@ -912,7 +945,7 @@ void ui_render_hw_selector_top(void) {
 
     C2D_DrawRectSolid(0, 0, 0.0f, 400, 240, C2D_Color32(12, 16, 26, 255));
     C2D_DrawRectSolid(0, 0, 0.1f, 400, 32.0f, C2D_Color32(20, 40, 80, 255));
-    draw_label(16, 8, 0.5f, 0.44f, C2D_Color32(255, 255, 255, 255), "VW JETTA 3DS PRO V2.5 - HARDWARE PROFILE");
+    draw_label(16, 8, 0.5f, 0.44f, C2D_Color32(255, 255, 255, 255), "VW JETTA 3DS PRO V3.0 - HARDWARE PROFILE");
 
     char det_buf[80];
     snprintf(det_buf, sizeof(det_buf), "Auto-Detected System: %s",
@@ -1051,9 +1084,9 @@ static void render_gravel_gui_bottom(const theme_palette_t* pal, layout_config_t
         case TAB_NAVIGATION:
             q_title[0] = g_nav.is_navigating ? "CANCEL ROUTE" : "NAV TO HOME";
             snprintf(q_sub[0], 32, "%s", g_nav.is_navigating ? "ACTIVE ROUTE" : "READY");
-            q_title[1] = g_audio.is_playing ? "MUSIC: PAUSE" : "MUSIC: PLAY";
-            snprintf(q_sub[1], 32, "JUKEBOX CH 0");
-            q_col[1] = g_audio.is_playing ? C2D_Color32(190, 120, 10, 255) : C2D_Color32(0, 150, 90, 255);
+            q_title[1] = audio_is_active_playing() ? "MUSIC: PAUSE" : "MUSIC: PLAY";
+            snprintf(q_sub[1], 32, "%s", media_bridge_is_spotify_active() ? "SPOTIFY REMOTE" : "JUKEBOX CH 0");
+            q_col[1] = audio_is_active_playing() ? C2D_Color32(190, 120, 10, 255) : C2D_Color32(0, 150, 90, 255);
             q_title[2] = "AUDIO MODE";
             snprintf(q_sub[2], 32, "%s", nav_get_verbosity_name(nav_get_verbosity()));
             q_title[3] = "TURN SPD ADV";
@@ -1061,8 +1094,8 @@ static void render_gravel_gui_bottom(const theme_palette_t* pal, layout_config_t
             break;
 
         case TAB_JUKEBOX_SYNTH:
-            q_title[0] = g_audio.is_playing ? "PAUSE MUSIC" : "PLAY MUSIC";
-            snprintf(q_sub[0], 32, "VOL %.0f%%", g_audio.volume * 100.0f);
+            q_title[0] = audio_is_active_playing() ? "PAUSE MUSIC" : "PLAY MUSIC";
+            snprintf(q_sub[0], 32, "%s", media_bridge_is_spotify_active() ? "SPOTIFY REMOTE" : "SD WAV CH 0");
             q_title[1] = "NEXT TRACK";
             snprintf(q_sub[1], 32, ">>|");
             q_title[2] = "PREV TRACK";
@@ -1099,7 +1132,7 @@ static void render_gravel_gui_bottom(const theme_palette_t* pal, layout_config_t
         default:
             q_title[0] = "NEXT THEME";
             snprintf(q_sub[0], 32, "%s", theme_get_name(theme_get_current()));
-            q_title[1] = g_audio.is_playing ? "PAUSE MUSIC" : "PLAY MUSIC";
+            q_title[1] = audio_is_active_playing() ? "PAUSE MUSIC" : "PLAY MUSIC";
             snprintf(q_sub[1], 32, "CROSS CONTROL");
             q_title[2] = "NEXT LAYOUT";
             snprintf(q_sub[2], 32, "%s", layout_get_style_name(cfg->style));
@@ -1356,46 +1389,71 @@ void ui_render_bottom_screen(void) {
             break;
         }
 
-        // TAB 2: AUDIO & SOUND SYNTHESIZER
+        // TAB 2: AUDIO, CONNECTED MEDIA (V3.0) & SOUND SYNTHESIZER
         case TAB_JUKEBOX_SYNTH: {
-            draw_label(10, 28, 0.5f, 0.38f, C2D_Color32(255, 255, 255, 255), "SD JUKEBOX (CH 0):");
-            audio_track_t* trk = audio_get_current_track();
-            char trk_str[64];
-            snprintf(trk_str, sizeof(trk_str), "%s - %s", trk ? trk->title : "No Track", trk ? trk->artist : "");
-            draw_label(10, 42, 0.5f, 0.34f, pal->needle_color, trk_str);
+            bool sp = media_bridge_is_spotify_active();
+            bool playing = audio_is_active_playing();
 
-            // Jukebox Controls: Prev, Play/Pause, Next + Smart Audio Ducking Toggle
-            C2D_DrawRectSolid(10, 56, 0.2f, 54, 24.0f, C2D_Color32(40, 50, 70, 255));
-            draw_label(22, 60, 0.5f, 0.36f, C2D_Color32(255, 255, 255, 255), "|<<");
+            // Header + Source Cycle Button (AUTO / SPOTIFY / SD LOCAL)
+            draw_label(10, 25, 0.5f, 0.34f,
+                       sp ? C2D_Color32(30, 215, 96, 255) : C2D_Color32(0, 220, 255, 255),
+                       sp ? "[SPOTIFY REMOTE]" : "[SD JUKEBOX CH 0]");
 
-            u32 pcol = g_audio.is_playing ? C2D_Color32(220, 140, 0, 255) : C2D_Color32(0, 180, 100, 255);
-            C2D_DrawRectSolid(70, 56, 0.2f, 74, 24.0f, pcol);
-            draw_label(84, 60, 0.5f, 0.36f, C2D_Color32(255, 255, 255, 255), g_audio.is_playing ? "PAUSE" : "PLAY");
+            C2D_DrawRectSolid(222, 24, 0.2f, 88, 16.0f, C2D_Color32(35, 50, 75, 255));
+            char src_btn[24];
+            snprintf(src_btn, sizeof(src_btn), "Src: %s", media_bridge_get_source_mode_name());
+            draw_label(226, 26, 0.5f, 0.28f, C2D_Color32(255, 255, 255, 255), src_btn);
 
-            C2D_DrawRectSolid(150, 56, 0.2f, 54, 24.0f, C2D_Color32(40, 50, 70, 255));
-            draw_label(164, 60, 0.5f, 0.36f, C2D_Color32(255, 255, 255, 255), ">>|");
+            char trk_str[68];
+            snprintf(trk_str, sizeof(trk_str), "%.28s - %.24s", audio_get_display_title(), audio_get_display_artist());
+            draw_label(10, 38, 0.5f, 0.31f, pal->needle_color, trk_str);
 
-            // Smart Audio Ducking Toggle Button (Attenuates music on navigation / safety alerts)
+            // Row 1 (y=50..70): Prev, Play/Pause, Next + Smart Audio Ducking Toggle
+            C2D_DrawRectSolid(10, 50, 0.2f, 54, 20.0f, C2D_Color32(40, 50, 70, 255));
+            draw_label(22, 53, 0.5f, 0.34f, C2D_Color32(255, 255, 255, 255), "|<<");
+
+            u32 pcol = playing ? C2D_Color32(220, 140, 0, 255) : C2D_Color32(0, 180, 100, 255);
+            C2D_DrawRectSolid(70, 50, 0.2f, 74, 20.0f, pcol);
+            draw_label(84, 53, 0.5f, 0.34f, C2D_Color32(255, 255, 255, 255), playing ? "PAUSE" : "PLAY");
+
+            C2D_DrawRectSolid(150, 50, 0.2f, 54, 20.0f, C2D_Color32(40, 50, 70, 255));
+            draw_label(164, 53, 0.5f, 0.34f, C2D_Color32(255, 255, 255, 255), ">>|");
+
             u32 d_col = audio_is_ducking_enabled() ? C2D_Color32(0, 150, 110, 255) : C2D_Color32(50, 55, 70, 255);
-            C2D_DrawRectSolid(212, 56, 0.2f, 98, 24.0f, d_col);
-            draw_label(218, 61, 0.5f, 0.28f, C2D_Color32(255, 255, 255, 255),
+            C2D_DrawRectSolid(212, 50, 0.2f, 98, 20.0f, d_col);
+            draw_label(218, 54, 0.5f, 0.27f, C2D_Color32(255, 255, 255, 255),
                        audio_is_ducking_enabled() ? "Ducking: ON" : "Ducking: OFF");
 
-            // Sound Synthesizer Mixer Controls (CH 1)
-            draw_label(10, 84, 0.5f, 0.38f, C2D_Color32(0, 220, 255, 255), "SOUND SYNTHESIZER MIXER (CH 1):");
+            // Row 2 (y=73..93): Pro V3.0 Connected Media Opt-In Controls (BOTH OFF BY DEFAULT)
+            u32 rx_col = media_bridge_is_music_receiver_enabled() ? C2D_Color32(0, 140, 190, 255) : C2D_Color32(45, 50, 62, 255);
+            C2D_DrawRectSolid(10, 73, 0.2f, 102, 20.0f, rx_col);
+            draw_label(14, 77, 0.5f, 0.27f, C2D_Color32(255, 255, 255, 255),
+                       media_bridge_is_music_receiver_enabled() ? "SD Drop: ON" : "SD Drop: OFF");
 
-            // Master Synth Toggle
+            u32 sp_col = media_bridge_is_spotify_remote_enabled() ? C2D_Color32(24, 150, 68, 255) : C2D_Color32(45, 50, 62, 255);
+            C2D_DrawRectSolid(116, 73, 0.2f, 102, 20.0f, sp_col);
+            draw_label(121, 77, 0.5f, 0.27f, C2D_Color32(255, 255, 255, 255),
+                       media_bridge_is_spotify_remote_enabled() ? "Spotify: ON" : "Spotify: OFF");
+
+            C2D_DrawRectSolid(222, 73, 0.2f, 88, 20.0f, C2D_Color32(40, 55, 80, 255));
+            draw_label(230, 77, 0.5f, 0.27f, C2D_Color32(255, 255, 255, 255), "Rescan SD");
+
+            // Live Upload / Bridge Status + Synth Header
+            draw_label(10, 96, 0.5f, 0.28f,
+                       g_media_bridge.upload_in_progress ? C2D_Color32(0, 230, 255, 255) : C2D_Color32(160, 210, 240, 255),
+                       g_media_bridge.status_str);
+
+            // Row 3 (y=110..130): Sound Synthesizer Master & Tone Profile
             u32 m_col = g_synth.enabled ? C2D_Color32(0, 180, 100, 255) : C2D_Color32(60, 65, 80, 255);
-            C2D_DrawRectSolid(10, 98, 0.2f, 96, 24.0f, m_col);
-            draw_label(16, 102, 0.5f, 0.32f, C2D_Color32(255, 255, 255, 255), g_synth.enabled ? "SYNTH: ON" : "SYNTH: OFF");
+            C2D_DrawRectSolid(10, 110, 0.2f, 96, 20.0f, m_col);
+            draw_label(16, 113, 0.5f, 0.30f, C2D_Color32(255, 255, 255, 255), g_synth.enabled ? "SYNTH: ON" : "SYNTH: OFF");
 
-            // Tone Profile Cycle Button
-            C2D_DrawRectSolid(114, 98, 0.2f, 196, 24.0f, C2D_Color32(40, 50, 70, 255));
+            C2D_DrawRectSolid(114, 110, 0.2f, 196, 20.0f, C2D_Color32(40, 50, 70, 255));
             char t_str[48];
             snprintf(t_str, sizeof(t_str), "Tone: %s", synth_get_tone_name(g_synth.tone_mode));
-            draw_label(120, 102, 0.5f, 0.32f, C2D_Color32(255, 255, 255, 255), t_str);
+            draw_label(120, 113, 0.5f, 0.30f, C2D_Color32(255, 255, 255, 255), t_str);
 
-            // 6 Layer Toggles Grid (3 rows x 2 columns)
+            // 6 Layer Toggles Grid (3 rows x 2 columns, y=134..202)
             const struct { bool active; const char* label; } s_synth_btns[6] = {
                 { g_synth.layer_turbo_bov,         "Turbo + BOV" },
                 { g_synth.layer_overrun_pops,      "Overrun Pops" },
@@ -1409,14 +1467,14 @@ void ui_render_bottom_screen(void) {
                 int col_idx = i % 2;
                 int row_idx = i / 2;
                 float bx = 10.0f + (col_idx * 155.0f);
-                float by = 126.0f + (row_idx * 26.0f);
+                float by = 134.0f + (row_idx * 23.0f);
 
                 u32 bcol = s_synth_btns[i].active ? C2D_Color32(0, 140, 100, 255) : C2D_Color32(45, 50, 60, 255);
-                C2D_DrawRectSolid(bx, by, 0.2f, 145.0f, 22.0f, bcol);
-                draw_label(bx + 6.0f, by + 4.0f, 0.5f, 0.30f, C2D_Color32(255, 255, 255, 255), s_synth_btns[i].label);
+                C2D_DrawRectSolid(bx, by, 0.2f, 145.0f, 20.0f, bcol);
+                draw_label(bx + 6.0f, by + 3.0f, 0.5f, 0.28f, C2D_Color32(255, 255, 255, 255), s_synth_btns[i].label);
             }
 
-            // Synth Volume
+            // Synth Volume (y=208..230)
             draw_label(10, 212, 0.5f, 0.34f, pal->text_secondary, "Synth Volume:");
             C2D_DrawRectSolid(100, 208, 0.2f, 40, 22.0f, C2D_Color32(50, 60, 80, 255));
             draw_label(115, 212, 0.5f, 0.38f, C2D_Color32(255, 255, 255, 255), "-");
@@ -2018,42 +2076,58 @@ void ui_handle_touch(touchPosition touch, u32 kDown) {
             break;
 
         case TAB_JUKEBOX_SYNTH:
-            // Jukebox Prev / Play / Next / Ducking
-            if (touch.py >= 56 && touch.py <= 82) {
+            // Source Cycle Button (AUTO / SPOTIFY / SD LOCAL)
+            if (touch.py >= 24 && touch.py <= 44 && touch.px >= 220) {
+                media_bridge_cycle_source_mode();
+                layout_request_save_debounced();
+            }
+            // Row 1: Jukebox / Spotify Prev / Play / Next / Ducking
+            else if (touch.py >= 50 && touch.py <= 71) {
                 if (touch.px >= 10 && touch.px <= 64) audio_prev_track();
                 else if (touch.px >= 70 && touch.px <= 144) audio_toggle_play_pause();
                 else if (touch.px >= 150 && touch.px <= 204) audio_next_track();
                 else if (touch.px >= 212 && touch.px <= 310) {
                     audio_toggle_ducking_enabled();
-                    layout_save_to_sd();
+                    layout_request_save_debounced();
                 }
             }
-            // Master Synth Toggle
-            else if (touch.py >= 98 && touch.py <= 124 && touch.px <= 110) {
-                synth_toggle_master();
-                layout_save_to_sd();
+            // Row 2: Pro V3.0 Connected Media Opt-In Controls (SD Drop :8081 / Spotify Remote / Rescan SD)
+            else if (touch.py >= 73 && touch.py <= 94) {
+                if (touch.px >= 10 && touch.px <= 112) {
+                    media_bridge_toggle_music_receiver();
+                    layout_request_save_debounced();
+                } else if (touch.px >= 116 && touch.px <= 218) {
+                    media_bridge_toggle_spotify_remote();
+                    layout_request_save_debounced();
+                } else if (touch.px >= 222 && touch.px <= 310) {
+                    audio_rescan_sd_music();
+                }
             }
-            // Tone Profile Cycle
-            else if (touch.py >= 98 && touch.py <= 124 && touch.px >= 114) {
+            // Row 3: Master Synth Toggle & Tone Profile Cycle
+            else if (touch.py >= 110 && touch.py <= 131 && touch.px <= 110) {
+                synth_toggle_master();
+                layout_request_save_debounced();
+            }
+            else if (touch.py >= 110 && touch.py <= 131 && touch.px >= 114) {
                 synth_cycle_tone_mode();
-                layout_save_to_sd();
+                layout_request_save_debounced();
             }
             // 6-Layer Toggles Grid
-            else if (touch.py >= 126 && touch.py <= 204) {
+            else if (touch.py >= 134 && touch.py <= 203) {
                 int col = (touch.px < 160) ? 0 : 1;
-                int row = (touch.py - 126) / 26;
+                int row = (touch.py - 134) / 23;
                 int idx = row * 2 + col;
                 int layer_map[6] = { 0, 1, 2, 4, 5, 7 }; // Turbo, Pops, Shift, Flutter, Dogbox, Squeal
                 if (idx >= 0 && idx < 6) {
                     synth_toggle_layer(layer_map[idx]);
-                    layout_save_to_sd();
+                    layout_request_save_debounced();
                 }
             }
             // Synth Volume
             else if (touch.py >= 208 && touch.py <= 230) {
                 if (touch.px >= 100 && touch.px <= 140) synth_set_volume(g_synth.master_volume - 0.05f);
                 else if (touch.px >= 205 && touch.px <= 245) synth_set_volume(g_synth.master_volume + 0.05f);
-                layout_save_to_sd();
+                layout_request_save_debounced();
             }
             break;
 
@@ -2240,7 +2314,7 @@ void ui_handle_touch(touchPosition touch, u32 kDown) {
             if (touch.py >= 50 && touch.py <= 82) {
                 qr_manager_show_current_layout();
             } else if (touch.py >= 84 && touch.py <= 116) {
-                qr_manager_import_from_file("sdmc:/3ds/jetta_telemetry_pro_v2_5/import_qr.txt");
+                qr_manager_import_from_file("sdmc:/3ds/jetta_telemetry_pro_v3_0/import_qr.txt");
             } else if (touch.py >= 118 && touch.py <= 150) {
                 qr_manager_start_scanner();
             } else if (touch.py >= 168 && touch.py <= 198) {

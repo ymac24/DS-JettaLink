@@ -132,6 +132,11 @@ typedef struct {
     bool                 power_saver_enabled;
     bool                 bottom_half_rate_enabled;
 
+    // Pro V3.0 Connected Media Bridge (STRICT DEFAULTS: BOTH OFF)
+    bool                 music_receiver_enabled;      // Option 1: Wireless SD Music Drop (:8081)
+    bool                 spotify_remote_enabled;      // Option 2: Official Spotify Remote HUD
+    uint8_t              media_source_mode;           // 0: AUTO, 1: SPOTIFY, 2: SD_LOCAL
+
     // Connection configuration
     char wifi_ssid[32];
     char target_ip[32];
