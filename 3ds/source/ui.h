@@ -13,8 +13,9 @@ extern "C" {
 
 typedef enum {
     TAB_GAUGES = 0,
-    TAB_DIAGNOSTICS,
-    TAB_STYLE,
+    TAB_DYNAMICS,
+    TAB_SCALE,
+    TAB_STYLES,
     TAB_SHARE_QR,
     TAB_COUNT
 } bottom_tab_t;

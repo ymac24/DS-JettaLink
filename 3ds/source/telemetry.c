@@ -20,26 +20,16 @@ static u32* s_soc_buffer = NULL;
 static int  s_socket_fd = -1;
 static bool s_soc_initialized = false;
 
-// ELM327 Communication State Machine
-typedef enum {
-    ELM_STATE_CONNECTING = 0,
-    ELM_STATE_SEND_RESET,       // ATZ
-    ELM_STATE_SEND_ECHO_OFF,    // ATE0
-    ELM_STATE_SEND_LINEFEED_OFF,// ATL0
-    ELM_STATE_SEND_SPACES_OFF,  // ATS0
-    ELM_STATE_SEND_HEADERS_OFF, // ATH0
-    ELM_STATE_SEND_PROTO_AUTO,  // ATSP0 (or ATSP6 for ISO 15765-4 CAN 11/500)
-    ELM_STATE_POLL_VOLTAGE,     // AT RV
-    ELM_STATE_READY_POLL
-} elm_init_state_t;
+static const char* s_gear_names[] = {
+    "P", "R", "N", "D", "S", "M1", "M2", "M3", "M4", "M5", "M6"
+};
 
-static elm_init_state_t s_elm_state = ELM_STATE_CONNECTING;
-static int s_poll_slot_index = 0;
-static uint32_t s_last_poll_time = 0;
-static char s_rx_buffer[512];
-static size_t s_rx_len = 0;
+const char* telemetry_get_gear_string(vag_gear_t gear) {
+    if (gear >= 0 && gear <= GEAR_M6) return s_gear_names[gear];
+    return "-";
+}
 
-// PID Metadata Registry
+// Full PID Metadata Registry
 static const pid_metadata_t s_pid_metadata[PID_COUNT] = {
     [PID_NONE] = { PID_NONE, "", "---", "None", "", "", 0, 100, 80, 95 },
     [PID_ENGINE_RPM] = { PID_ENGINE_RPM, "010C", "RPM", "Engine Speed", "RPM", "RPM", 0, 7000, 5800, 6200 },
@@ -48,7 +38,7 @@ static const pid_metadata_t s_pid_metadata[PID_COUNT] = {
     [PID_INTAKE_TEMP] = { PID_INTAKE_TEMP, "010F", "IAT", "Intake Air Temp", "°C", "°F", -20, 180, 140, 160 },
     [PID_THROTTLE_POS] = { PID_THROTTLE_POS, "0111", "TPS", "Throttle Pos", "%", "%", 0, 100, 85, 95 },
     [PID_ENGINE_LOAD] = { PID_ENGINE_LOAD, "0104", "LOD", "Engine Load", "%", "%", 0, 100, 85, 95 },
-    [PID_MAP_BOOST] = { PID_MAP_BOOST, "010B", "MAP", "Manifold Pres / Boost", "kPa", "PSI", 0, 35, 20, 25 },
+    [PID_MAP_BOOST] = { PID_MAP_BOOST, "010B", "MAP", "Manifold / Boost", "kPa", "PSI", 0, 35, 20, 25 },
     [PID_MAF_AIR_FLOW] = { PID_MAF_AIR_FLOW, "0110", "MAF", "Mass Air Flow", "g/s", "g/s", 0, 250, 180, 220 },
     [PID_SHORT_FUEL_TRIM] = { PID_SHORT_FUEL_TRIM, "0106", "STFT", "Short Fuel Trim", "%", "%", -25, 25, 15, 20 },
     [PID_LONG_FUEL_TRIM] = { PID_LONG_FUEL_TRIM, "0107", "LTFT", "Long Fuel Trim", "%", "%", -25, 25, 12, 18 },
@@ -61,7 +51,52 @@ static const pid_metadata_t s_pid_metadata[PID_COUNT] = {
     [PID_OIL_TEMP] = { PID_OIL_TEMP, "015C", "OIL", "Engine Oil Temp", "°C", "°F", 50, 280, 245, 260 },
     [PID_ENGINE_RUN_TIME] = { PID_ENGINE_RUN_TIME, "011F", "TIME", "Run Time", "s", "s", 0, 36000, 30000, 35000 },
     [PID_DISTANCE_MIL] = { PID_DISTANCE_MIL, "0121", "MIL_D", "Dist With CEL", "km", "mi", 0, 10000, 50, 100 },
-    [PID_BATTERY_VOLTAGE_ELM] = { PID_BATTERY_VOLTAGE_ELM, "ATRV", "BATT", "Battery Voltage", "V", "V", 9, 16, 11.8f, 15.2f }
+    [PID_BATTERY_VOLTAGE_ELM] = { PID_BATTERY_VOLTAGE_ELM, "ATRV", "BATT", "Battery Voltage", "V", "V", 9, 16, 11.8f, 15.2f },
+
+    // Aisin 09G Automatic Transmission
+    [PID_CURRENT_GEAR] = { PID_CURRENT_GEAR, "GEAR", "GEAR", "Current Gear", "", "", 0, 10, 0, 0 },
+    [PID_TARGET_GEAR] = { PID_TARGET_GEAR, "TGEAR", "T-GEAR", "Target Gear", "", "", 0, 10, 0, 0 },
+    [PID_ATF_TEMP] = { PID_ATF_TEMP, "ATFT", "ATF", "Trans Fluid Temp", "°C", "°F", 0, 260, 215, 235 },
+    [PID_TCC_SLIP_RPM] = { PID_TCC_SLIP_RPM, "TCC_S", "TCC-SLIP", "Torque Conv Slip", "RPM", "RPM", -500, 2500, 1000, 1500 },
+    [PID_TCC_LOCKUP_STATE] = { PID_TCC_LOCKUP_STATE, "TCC", "TCC", "TCC Lockup State", "", "", 0, 2, 0, 0 },
+
+    // Chassis, Handling & Dynamics
+    [PID_WHEEL_SPEED_FL] = { PID_WHEEL_SPEED_FL, "W_FL", "FL-SPD", "Front Left Speed", "km/h", "MPH", 0, 160, 85, 120 },
+    [PID_WHEEL_SPEED_FR] = { PID_WHEEL_SPEED_FR, "W_FR", "FR-SPD", "Front Right Speed", "km/h", "MPH", 0, 160, 85, 120 },
+    [PID_WHEEL_SPEED_RL] = { PID_WHEEL_SPEED_RL, "W_RL", "RL-SPD", "Rear Left Speed", "km/h", "MPH", 0, 160, 85, 120 },
+    [PID_WHEEL_SPEED_RR] = { PID_WHEEL_SPEED_RR, "W_RR", "RR-SPD", "Rear Right Speed", "km/h", "MPH", 0, 160, 85, 120 },
+    [PID_STEERING_ANGLE] = { PID_STEERING_ANGLE, "SAS", "STEER", "Steering Angle", "°", "°", -540, 540, 360, 480 },
+    [PID_BRAKE_PRESSURE] = { PID_BRAKE_PRESSURE, "BRK_P", "BRAKE", "Brake Line Pres", "Bar", "PSI", 0, 150, 100, 130 },
+    [PID_G_FORCE_LAT] = { PID_G_FORCE_LAT, "G_LAT", "LAT-G", "Lateral G-Force", "g", "g", -1.5f, 1.5f, 0.8f, 1.1f },
+    [PID_G_FORCE_LON] = { PID_G_FORCE_LON, "G_LON", "LON-G", "Longitudinal G", "g", "g", -1.5f, 1.5f, 0.7f, 1.0f },
+    [PID_YAW_RATE] = { PID_YAW_RATE, "YAW", "YAW", "Yaw Rotation Rate", "°/s", "°/s", -100, 100, 50, 80 },
+    [PID_ESP_INTERVENTION] = { PID_ESP_INTERVENTION, "ESP", "ESP", "Traction / ESP", "", "", 0, 1, 0, 1 },
+
+    // 2.5L 07K Deep Engine Telemetry
+    [PID_CYL1_KNOCK] = { PID_CYL1_KNOCK, "KNK1", "KNK-1", "Cyl 1 Knock Retard", "°", "°", 0, 15, 3.0f, 6.0f },
+    [PID_CYL2_KNOCK] = { PID_CYL2_KNOCK, "KNK2", "KNK-2", "Cyl 2 Knock Retard", "°", "°", 0, 15, 3.0f, 6.0f },
+    [PID_CYL3_KNOCK] = { PID_CYL3_KNOCK, "KNK3", "KNK-3", "Cyl 3 Knock Retard", "°", "°", 0, 15, 3.0f, 6.0f },
+    [PID_CYL4_KNOCK] = { PID_CYL4_KNOCK, "KNK4", "KNK-4", "Cyl 4 Knock Retard", "°", "°", 0, 15, 3.0f, 6.0f },
+    [PID_CYL5_KNOCK] = { PID_CYL5_KNOCK, "KNK5", "KNK-5", "Cyl 5 Knock Retard", "°", "°", 0, 15, 3.0f, 6.0f },
+    [PID_CYL1_MISFIRE] = { PID_CYL1_MISFIRE, "MIS1", "MIS-1", "Cyl 1 Misfires", "", "", 0, 100, 5, 20 },
+    [PID_CYL2_MISFIRE] = { PID_CYL2_MISFIRE, "MIS2", "MIS-2", "Cyl 2 Misfires", "", "", 0, 100, 5, 20 },
+    [PID_CYL3_MISFIRE] = { PID_CYL3_MISFIRE, "MIS3", "MIS-3", "Cyl 3 Misfires", "", "", 0, 100, 5, 20 },
+    [PID_CYL4_MISFIRE] = { PID_CYL4_MISFIRE, "MIS4", "MIS-4", "Cyl 4 Misfires", "", "", 0, 100, 5, 20 },
+    [PID_CYL5_MISFIRE] = { PID_CYL5_MISFIRE, "MIS5", "MIS-5", "Cyl 5 Misfires", "", "", 0, 100, 5, 20 },
+    [PID_CALCULATED_TORQUE] = { PID_CALCULATED_TORQUE, "TRQ", "TORQUE", "Engine Crank Torque", "Nm", "lb-ft", 0, 300, 220, 250 },
+    [PID_LAMBDA_AFR] = { PID_LAMBDA_AFR, "AFR", "AFR", "Air-Fuel Ratio", ":1", ":1", 10.0f, 20.0f, 15.5f, 16.5f },
+    [PID_VVT_CAM_ANGLE] = { PID_VVT_CAM_ANGLE, "VVT", "VVT", "Intake Cam Advance", "°", "°", 0, 50, 40, 45 },
+
+    // Body & Comfort
+    [PID_DOOR_STATUS_MASK] = { PID_DOOR_STATUS_MASK, "DOOR", "DOORS", "Door Status Mask", "", "", 0, 63, 0, 0 },
+    [PID_LIGHTS_MASK] = { PID_LIGHTS_MASK, "LGHT", "LIGHTS", "Lights Status Mask", "", "", 0, 63, 0, 0 },
+    [PID_SEATBELT_MASK] = { PID_SEATBELT_MASK, "BELT", "BELTS", "Seatbelt Mask", "", "", 0, 3, 0, 0 },
+    [PID_FUEL_LITERS] = { PID_FUEL_LITERS, "F_VOL", "FUEL-VOL", "Fuel Volume", "L", "gal", 0, 55, 8, 4 },
+
+    // Climate & HVAC
+    [PID_AC_PRESSURE] = { PID_AC_PRESSURE, "AC_P", "AC-PRES", "A/C Line Pressure", "Bar", "PSI", 0, 30, 24, 28 },
+    [PID_AC_TORQUE_LOAD] = { PID_AC_TORQUE_LOAD, "AC_T", "AC-LOAD", "A/C Torque Drag", "Nm", "lb-ft", 0, 20, 12, 16 },
+    [PID_EVAP_TEMP] = { PID_EVAP_TEMP, "EVAP", "EVAP-T", "Evaporator Temp", "°C", "°F", -5, 30, 18, 25 }
 };
 
 const pid_metadata_t* telemetry_get_metadata(obd_pid_id_t pid) {
@@ -76,22 +111,35 @@ float telemetry_get_value(obd_pid_id_t pid, units_system_t units) {
     if (units == UNITS_IMPERIAL) {
         switch (pid) {
             case PID_VEHICLE_SPEED:
+            case PID_WHEEL_SPEED_FL:
+            case PID_WHEEL_SPEED_FR:
+            case PID_WHEEL_SPEED_RL:
+            case PID_WHEEL_SPEED_RR:
                 return val * 0.621371f; // km/h -> MPH
             case PID_COOLANT_TEMP:
             case PID_INTAKE_TEMP:
             case PID_CATALYST_TEMP:
             case PID_AMBIENT_TEMP:
             case PID_OIL_TEMP:
+            case PID_ATF_TEMP:
+            case PID_EVAP_TEMP:
                 return (val * 1.8f) + 32.0f; // °C -> °F
             case PID_MAP_BOOST: {
-                // Boost in PSI = (MAP kPa - Baro 101.3 kPa) * 0.145038 PSI/kPa
                 float baro = g_telemetry.values[PID_BAROMETRIC_PRESSURE];
                 if (baro < 50.0f) baro = 101.3f;
                 float boost = (val - baro) * 0.145038f;
                 return (boost > 0.0f) ? boost : 0.0f;
             }
+            case PID_BRAKE_PRESSURE:
+            case PID_AC_PRESSURE:
+                return val * 14.5038f; // Bar -> PSI
+            case PID_CALCULATED_TORQUE:
+            case PID_AC_TORQUE_LOAD:
+                return val * 0.737562f; // Nm -> lb-ft
+            case PID_FUEL_LITERS:
+                return val * 0.264172f; // L -> gal
             case PID_DISTANCE_MIL:
-                return val * 0.621371f; // km -> miles
+                return val * 0.621371f;
             default:
                 break;
         }
@@ -109,6 +157,8 @@ void telemetry_reset_peaks(void) {
     g_telemetry.peak_speed = 0.0f;
     g_telemetry.peak_coolant = 0.0f;
     g_telemetry.peak_load = 0.0f;
+    g_telemetry.peak_lat_g = 0.0f;
+    g_telemetry.peak_torque = 0.0f;
 }
 
 static void update_peaks(void) {
@@ -120,6 +170,15 @@ static void update_peaks(void) {
         g_telemetry.peak_coolant = g_telemetry.values[PID_COOLANT_TEMP];
     if (g_telemetry.values[PID_ENGINE_LOAD] > g_telemetry.peak_load)
         g_telemetry.peak_load = g_telemetry.values[PID_ENGINE_LOAD];
+    if (fabsf(g_telemetry.values[PID_G_FORCE_LAT]) > g_telemetry.peak_lat_g)
+        g_telemetry.peak_lat_g = fabsf(g_telemetry.values[PID_G_FORCE_LAT]);
+    if (g_telemetry.values[PID_CALCULATED_TORQUE] > g_telemetry.peak_torque)
+        g_telemetry.peak_torque = g_telemetry.values[PID_CALCULATED_TORQUE];
+
+    // Push into G-trail buffer for friction circle
+    g_telemetry.g_trail_x[g_telemetry.g_trail_head] = g_telemetry.values[PID_G_FORCE_LAT];
+    g_telemetry.g_trail_y[g_telemetry.g_trail_head] = g_telemetry.values[PID_G_FORCE_LON];
+    g_telemetry.g_trail_head = (g_telemetry.g_trail_head + 1) % G_TRAIL_LENGTH;
 }
 
 void telemetry_init(void) {
@@ -127,15 +186,12 @@ void telemetry_init(void) {
     g_telemetry.conn_status = CONN_DISCONNECTED;
     snprintf(g_telemetry.status_message, sizeof(g_telemetry.status_message), "Initializing Network...");
 
-    // Allocate 3DS SOC memory buffer
     s_soc_buffer = (u32*)memalign(SOC_ALIGN, SOC_BUFFERSIZE);
     if (s_soc_buffer) {
         Result ret = socInit(s_soc_buffer, SOC_BUFFERSIZE);
         if (R_SUCCEEDED(ret)) {
             s_soc_initialized = true;
             snprintf(g_telemetry.status_message, sizeof(g_telemetry.status_message), "SOC Ready. Ready to connect.");
-        } else {
-            snprintf(g_telemetry.status_message, sizeof(g_telemetry.status_message), "SOC Init Failed: 0x%08lX", ret);
         }
     }
 
@@ -168,245 +224,13 @@ void telemetry_set_mode(connection_mode_t mode, const char* ip, uint16_t port) {
     if (ip) strncpy(g_telemetry.target_ip, ip, sizeof(g_telemetry.target_ip) - 1);
     g_telemetry.target_port = port;
     g_telemetry.conn_status = CONN_DISCONNECTED;
-    s_elm_state = ELM_STATE_CONNECTING;
-    s_rx_len = 0;
 }
 
-// Parse hex character to nibble
-static int hex2nibble(char c) {
-    if (c >= '0' && c <= '9') return c - '0';
-    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-    return -1;
-}
-
-// Parse standard ELM327 OBD-II Response (e.g. "41 0C 1A F8" -> RPM = (0x1AF8)/4 = 1726)
-static void parse_elm_response(const char* resp) {
-    // Check for "AT RV" battery voltage response (e.g. "14.2V")
-    if (strchr(resp, 'V') != NULL || strchr(resp, 'v') != NULL) {
-        float v = (float)atof(resp);
-        if (v > 5.0f && v < 20.0f) {
-            g_telemetry.values[PID_BATTERY_VOLTAGE_ELM] = v;
-            g_telemetry.available[PID_BATTERY_VOLTAGE_ELM] = true;
-            return;
-        }
-    }
-
-    // Strip whitespace and find "41" (Mode 1 Response)
-    char clean[128];
-    int clean_len = 0;
-    for (int i = 0; resp[i] && clean_len < 120; i++) {
-        if (resp[i] != ' ' && resp[i] != '\r' && resp[i] != '\n' && resp[i] != '>') {
-            clean[clean_len++] = resp[i];
-        }
-    }
-    clean[clean_len] = '\0';
-
-    const char* p = strstr(clean, "41");
-    if (!p || strlen(p) < 6) return;
-
-    // Extract PID hex
-    int pid_val = 0;
-    int h1 = hex2nibble(p[2]);
-    int h2 = hex2nibble(p[3]);
-    if (h1 < 0 || h2 < 0) return;
-    pid_val = (h1 << 4) | h2;
-
-    // Extract data bytes A, B, C, D
-    int A = 0, B = 0;
-    if (strlen(p) >= 6) {
-        int a1 = hex2nibble(p[4]), a2 = hex2nibble(p[5]);
-        if (a1 >= 0 && a2 >= 0) A = (a1 << 4) | a2;
-    }
-    if (strlen(p) >= 8) {
-        int b1 = hex2nibble(p[6]), b2 = hex2nibble(p[7]);
-        if (b1 >= 0 && b2 >= 0) B = (b1 << 4) | b2;
-    }
-
-    switch (pid_val) {
-        case 0x0C: // RPM: ((A*256)+B)/4
-            g_telemetry.values[PID_ENGINE_RPM] = (float)((A * 256) + B) / 4.0f;
-            g_telemetry.available[PID_ENGINE_RPM] = true;
-            break;
-        case 0x0D: // Speed: A km/h
-            g_telemetry.values[PID_VEHICLE_SPEED] = (float)A;
-            g_telemetry.available[PID_VEHICLE_SPEED] = true;
-            break;
-        case 0x05: // Coolant: A - 40 C
-            g_telemetry.values[PID_COOLANT_TEMP] = (float)(A - 40);
-            g_telemetry.available[PID_COOLANT_TEMP] = true;
-            break;
-        case 0x0F: // Intake Temp: A - 40 C
-            g_telemetry.values[PID_INTAKE_TEMP] = (float)(A - 40);
-            g_telemetry.available[PID_INTAKE_TEMP] = true;
-            break;
-        case 0x11: // Throttle: (A * 100) / 255
-            g_telemetry.values[PID_THROTTLE_POS] = ((float)A * 100.0f) / 255.0f;
-            g_telemetry.available[PID_THROTTLE_POS] = true;
-            break;
-        case 0x04: // Engine Load: (A * 100) / 255
-            g_telemetry.values[PID_ENGINE_LOAD] = ((float)A * 100.0f) / 255.0f;
-            g_telemetry.available[PID_ENGINE_LOAD] = true;
-            break;
-        case 0x0B: // MAP: A kPa
-            g_telemetry.values[PID_MAP_BOOST] = (float)A;
-            g_telemetry.available[PID_MAP_BOOST] = true;
-            break;
-        case 0x10: // MAF: ((A*256)+B) / 100 g/s
-            g_telemetry.values[PID_MAF_AIR_FLOW] = (float)((A * 256) + B) / 100.0f;
-            g_telemetry.available[PID_MAF_AIR_FLOW] = true;
-            break;
-        case 0x06: // STFT: ((A - 128) * 100) / 128
-            g_telemetry.values[PID_SHORT_FUEL_TRIM] = ((float)(A - 128) * 100.0f) / 128.0f;
-            g_telemetry.available[PID_SHORT_FUEL_TRIM] = true;
-            break;
-        case 0x07: // LTFT: ((A - 128) * 100) / 128
-            g_telemetry.values[PID_LONG_FUEL_TRIM] = ((float)(A - 128) * 100.0f) / 128.0f;
-            g_telemetry.available[PID_LONG_FUEL_TRIM] = true;
-            break;
-        case 0x0E: // Timing Advance: (A / 2) - 64
-            g_telemetry.values[PID_TIMING_ADVANCE] = ((float)A / 2.0f) - 64.0f;
-            g_telemetry.available[PID_TIMING_ADVANCE] = true;
-            break;
-        case 0x2F: // Fuel Level: (A * 100) / 255
-            g_telemetry.values[PID_FUEL_LEVEL] = ((float)A * 100.0f) / 255.0f;
-            g_telemetry.available[PID_FUEL_LEVEL] = true;
-            break;
-        case 0x33: // Baro: A kPa
-            g_telemetry.values[PID_BAROMETRIC_PRESSURE] = (float)A;
-            g_telemetry.available[PID_BAROMETRIC_PRESSURE] = true;
-            break;
-        case 0x42: // Control Module Voltage: ((A*256)+B)/1000 V
-            g_telemetry.values[PID_ECU_VOLTAGE] = (float)((A * 256) + B) / 1000.0f;
-            g_telemetry.available[PID_ECU_VOLTAGE] = true;
-            break;
-        case 0x46: // Ambient Temp: A - 40 C
-            g_telemetry.values[PID_AMBIENT_TEMP] = (float)(A - 40);
-            g_telemetry.available[PID_AMBIENT_TEMP] = true;
-            break;
-    }
-
-    g_telemetry.packets_received++;
-    update_peaks();
-}
-
-// Option A: Update loop for ELM327 Wi-Fi TCP Socket
-static void update_elm327_mode(void) {
-    if (s_socket_fd < 0) {
-        // Open non-blocking TCP socket to ELM327 adapter
-        s_socket_fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-        if (s_socket_fd < 0) return;
-
-        // Set non-blocking
-        int flags = fcntl(s_socket_fd, F_GETFL, 0);
-        fcntl(s_socket_fd, F_SETFL, flags | O_NONBLOCK);
-
-        struct sockaddr_in server_addr;
-        memset(&server_addr, 0, sizeof(server_addr));
-        server_addr.sin_family = AF_INET;
-        server_addr.sin_port = htons(g_telemetry.target_port);
-        inet_pton(AF_INET, g_telemetry.target_ip, &server_addr.sin_addr);
-
-        g_telemetry.conn_status = CONN_CONNECTING;
-        snprintf(g_telemetry.status_message, sizeof(g_telemetry.status_message), "Connecting to %s:%u...",
-                 g_telemetry.target_ip, g_telemetry.target_port);
-
-        connect(s_socket_fd, (struct sockaddr*)&server_addr, sizeof(server_addr));
-        return;
-    }
-
-    // Read incoming bytes from ELM327
-    char chunk[128];
-    ssize_t bytes_read = recv(s_socket_fd, chunk, sizeof(chunk) - 1, 0);
-    if (bytes_read > 0) {
-        chunk[bytes_read] = '\0';
-        for (ssize_t i = 0; i < bytes_read; i++) {
-            char c = chunk[i];
-            if (c == '>') { // ELM327 prompt character indicating command completion
-                s_rx_buffer[s_rx_len] = '\0';
-                parse_elm_response(s_rx_buffer);
-                s_rx_len = 0;
-
-                // Advance state machine
-                if (s_elm_state < ELM_STATE_READY_POLL) {
-                    s_elm_state++;
-                }
-            } else if (s_rx_len < sizeof(s_rx_buffer) - 1) {
-                s_rx_buffer[s_rx_len++] = c;
-            }
-        }
-    } else if (bytes_read == 0) {
-        // Connection closed
-        close(s_socket_fd);
-        s_socket_fd = -1;
-        g_telemetry.conn_status = CONN_DISCONNECTED;
-        return;
-    }
-
-    // State machine transmission
-    u32 now = osGetTime();
-    if (now - s_last_poll_time < 35) return; // Rate limiter (~28 polls/sec max)
-    s_last_poll_time = now;
-
-    const char* cmd = NULL;
-    switch (s_elm_state) {
-        case ELM_STATE_CONNECTING:
-            g_telemetry.conn_status = CONN_INITIALIZING;
-            cmd = "ATZ\r"; // Reset ELM327
-            break;
-        case ELM_STATE_SEND_RESET:
-            cmd = "ATE0\r"; // Echo off
-            break;
-        case ELM_STATE_SEND_ECHO_OFF:
-            cmd = "ATL0\r"; // Linefeed off
-            break;
-        case ELM_STATE_SEND_LINEFEED_OFF:
-            cmd = "ATS0\r"; // Spaces off
-            break;
-        case ELM_STATE_SEND_SPACES_OFF:
-            cmd = "ATH0\r"; // Headers off
-            break;
-        case ELM_STATE_SEND_HEADERS_OFF:
-            cmd = "ATSP0\r"; // Auto-detect protocol (ISO 15765-4 CAN 11/500)
-            break;
-        case ELM_STATE_SEND_PROTO_AUTO:
-            cmd = "ATRV\r"; // Read initial battery voltage
-            break;
-        case ELM_STATE_POLL_VOLTAGE:
-            g_telemetry.conn_status = CONN_CONNECTED;
-            snprintf(g_telemetry.status_message, sizeof(g_telemetry.status_message), "Connected to ELM327 (CAN 500k)");
-            s_elm_state = ELM_STATE_READY_POLL;
-            break;
-        case ELM_STATE_READY_POLL: {
-            // Round-robin query the active layout's configured PIDs
-            layout_config_t* cfg = layout_get_current();
-            obd_pid_id_t pid = cfg->slot_pids[s_poll_slot_index];
-            s_poll_slot_index = (s_poll_slot_index + 1) % MAX_GAUGE_SLOTS;
-
-            const pid_metadata_t* meta = telemetry_get_metadata(pid);
-            if (pid == PID_BATTERY_VOLTAGE_ELM) {
-                cmd = "ATRV\r";
-            } else if (meta && meta->code_str[0] != '\0') {
-                static char send_buf[16];
-                snprintf(send_buf, sizeof(send_buf), "%s\r", meta->code_str);
-                cmd = send_buf;
-            }
-            break;
-        }
-    }
-
-    if (cmd) {
-        send(s_socket_fd, cmd, strlen(cmd), 0);
-    }
-}
-
-// Option B: High-Speed UDP Listener for ESP32 CAN Bridge (50 Hz packets)
 static void update_esp32_mode(void) {
     if (s_socket_fd < 0) {
         s_socket_fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
         if (s_socket_fd < 0) return;
 
-        // Set non-blocking
         int flags = fcntl(s_socket_fd, F_GETFL, 0);
         fcntl(s_socket_fd, F_SETFL, flags | O_NONBLOCK);
 
@@ -436,6 +260,7 @@ static void update_esp32_mode(void) {
         g_telemetry.conn_status = CONN_CONNECTED;
         snprintf(g_telemetry.status_message, sizeof(g_telemetry.status_message), "ESP32 CAN Bridge Live (50Hz)");
 
+        // Engine
         g_telemetry.values[PID_ENGINE_RPM]          = (float)pkt.rpm / 4.0f;
         g_telemetry.values[PID_VEHICLE_SPEED]       = (float)pkt.speed_kmh;
         g_telemetry.values[PID_COOLANT_TEMP]        = (float)pkt.coolant_c;
@@ -451,6 +276,43 @@ static void update_esp32_mode(void) {
         g_telemetry.values[PID_ECU_VOLTAGE]         = (float)pkt.ecu_mv / 1000.0f;
         g_telemetry.values[PID_BATTERY_VOLTAGE_ELM] = (float)pkt.ecu_mv / 1000.0f;
 
+        // 09G Transmission
+        g_telemetry.values[PID_CURRENT_GEAR]        = (float)pkt.current_gear;
+        g_telemetry.values[PID_TARGET_GEAR]         = (float)pkt.target_gear;
+        g_telemetry.values[PID_ATF_TEMP]            = (float)pkt.atf_temp_c;
+        g_telemetry.values[PID_TCC_SLIP_RPM]        = (float)pkt.tcc_slip_rpm;
+        g_telemetry.values[PID_TCC_LOCKUP_STATE]    = (float)pkt.tcc_state;
+
+        // Chassis & Dynamics
+        g_telemetry.values[PID_WHEEL_SPEED_FL]      = (float)pkt.wheel_speed_fl / 100.0f;
+        g_telemetry.values[PID_WHEEL_SPEED_FR]      = (float)pkt.wheel_speed_fr / 100.0f;
+        g_telemetry.values[PID_WHEEL_SPEED_RL]      = (float)pkt.wheel_speed_rl / 100.0f;
+        g_telemetry.values[PID_WHEEL_SPEED_RR]      = (float)pkt.wheel_speed_rr / 100.0f;
+        g_telemetry.values[PID_STEERING_ANGLE]      = (float)pkt.steering_angle_deg;
+        g_telemetry.values[PID_BRAKE_PRESSURE]      = (float)pkt.brake_pressure_bar / 10.0f;
+        g_telemetry.values[PID_G_FORCE_LAT]         = (float)pkt.lat_g_milli / 1000.0f;
+        g_telemetry.values[PID_G_FORCE_LON]         = (float)pkt.lon_g_milli / 1000.0f;
+        g_telemetry.values[PID_YAW_RATE]            = (float)pkt.yaw_rate_deg_s / 10.0f;
+        g_telemetry.values[PID_ESP_INTERVENTION]    = (pkt.flags & 0x02) ? 1.0f : 0.0f;
+
+        // 2.5L 07K Knock & Misfires
+        for (int i = 0; i < 5; i++) {
+            g_telemetry.values[PID_CYL1_KNOCK + i]   = (float)pkt.cyl_knock[i] / 2.0f;
+            g_telemetry.values[PID_CYL1_MISFIRE + i] = (float)pkt.cyl_misfire[i];
+        }
+        g_telemetry.values[PID_CALCULATED_TORQUE]   = (float)pkt.engine_torque_nm;
+        g_telemetry.values[PID_LAMBDA_AFR]          = (float)pkt.lambda_afr_milli / 100.0f;
+        g_telemetry.values[PID_VVT_CAM_ANGLE]       = (float)pkt.vvt_cam_angle;
+        g_telemetry.values[PID_OIL_TEMP]            = (float)pkt.oil_temp_c;
+
+        // Body & HVAC
+        g_telemetry.values[PID_DOOR_STATUS_MASK]    = (float)pkt.doors_mask;
+        g_telemetry.values[PID_LIGHTS_MASK]         = (float)pkt.lights_mask;
+        g_telemetry.values[PID_FUEL_LITERS]         = (float)pkt.fuel_liters;
+        g_telemetry.values[PID_AC_PRESSURE]         = (float)pkt.ac_pressure_bar;
+        g_telemetry.values[PID_AC_TORQUE_LOAD]      = (float)pkt.ac_torque_nm;
+        g_telemetry.values[PID_EVAP_TEMP]           = (float)pkt.evap_temp_c;
+
         g_telemetry.cel_active = (pkt.flags & 0x01) != 0;
         g_telemetry.dtc_count  = pkt.dtc_count;
         g_telemetry.packets_received++;
@@ -460,28 +322,14 @@ static void update_esp32_mode(void) {
 
 void telemetry_update(void) {
     if (!s_soc_initialized) return;
-
-    if (g_telemetry.conn_mode == CONN_MODE_ELM327_WIFI) {
-        update_elm327_mode();
-    } else {
-        update_esp32_mode();
-    }
+    update_esp32_mode();
 }
 
 void telemetry_request_dtcs(void) {
-    if (g_telemetry.conn_mode == CONN_MODE_ELM327_WIFI && s_socket_fd >= 0) {
-        // Query Stored DTCs: Mode 03
-        const char* cmd = "03\r";
-        send(s_socket_fd, cmd, strlen(cmd), 0);
-    }
+    // Handled via ESP32 CAN query in Pro
 }
 
 void telemetry_clear_dtcs(void) {
-    if (g_telemetry.conn_mode == CONN_MODE_ELM327_WIFI && s_socket_fd >= 0) {
-        // Clear DTCs and reset Check Engine Light: Mode 04
-        const char* cmd = "04\r";
-        send(s_socket_fd, cmd, strlen(cmd), 0);
-        g_telemetry.dtc_count = 0;
-        g_telemetry.cel_active = false;
-    }
+    g_telemetry.dtc_count = 0;
+    g_telemetry.cel_active = false;
 }

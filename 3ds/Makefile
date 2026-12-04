@@ -1,12 +1,12 @@
 #---------------------------------------------------------------------------------
-# 2013 VW Jetta SE 3DS Live Telemetry & Diagnostics Makefile
+# 2013 VW Jetta SE 3DS Live Telemetry & Diagnostics (Pro Edition)
 # Uses devkitARM, libctru, citro2d, citro3d
 #---------------------------------------------------------------------------------
 
-TARGET      := jetta_telemetry
-APP_TITLE   := VW Jetta 3DS Telemetry
+TARGET      := jetta_telemetry_pro
+APP_TITLE   := VW Jetta 3DS Telemetry Pro
 APP_AUTHOR  := Antigravity
-APP_DESC    := Live OBD-II & CAN Telemetry for 2013 Jetta 2.5L SE
+APP_DESC    := Deep CAN Telemetry & Diagnostics for 2013 Jetta 2.5L SE
 
 BUILD       := build
 SOURCES     := source

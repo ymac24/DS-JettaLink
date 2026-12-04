@@ -21,22 +21,22 @@ typedef struct {
     const char* name;
     
     // Color Palette (RGBA8)
-    u32 bg_color;           // Screen background
-    u32 cluster_bezel;      // Gauge outer housing / bezel
-    u32 dial_face;          // Gauge face plate
-    u32 dial_tick_major;    // Major tick marks
-    u32 dial_tick_minor;    // Minor tick marks
-    u32 dial_numbers;       // Scale text numbers
-    u32 dial_glow;          // Gauge backlit ambient glow (VW Indigo)
-    u32 needle_color;       // Gauge needle
-    u32 needle_glow;        // Glow around needle
-    u32 needle_center_cap;  // Center pin cap
-    u32 text_primary;       // Main readings / digital readout
-    u32 text_secondary;     // Units label / subtitles
-    u32 warn_color;         // Warning thresholds (e.g. high coolant)
-    u32 redline_color;      // Redline / RPM limit
-    u32 mfa_screen_bg;      // Central multi-function display box
-    u32 mfa_screen_text;    // Text in MFA display
+    u32 bg_color;
+    u32 cluster_bezel;
+    u32 dial_face;
+    u32 dial_tick_major;
+    u32 dial_tick_minor;
+    u32 dial_numbers;
+    u32 dial_glow;
+    u32 needle_color;
+    u32 needle_glow;
+    u32 needle_center_cap;
+    u32 text_primary;
+    u32 text_secondary;
+    u32 warn_color;
+    u32 redline_color;
+    u32 mfa_screen_bg;
+    u32 mfa_screen_text;
 
     // Shift Light Bar Colors (10 LEDs)
     u32 shift_led_off;
@@ -48,7 +48,7 @@ typedef struct {
     // Visual attributes
     bool  use_pixel_font;
     float needle_thickness;
-    bool  draw_3d_depth;    // Enables stereoscopic depth layers
+    bool  draw_3d_depth;
 } theme_palette_t;
 
 void theme_init(void);

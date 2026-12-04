@@ -11,8 +11,8 @@ extern "C" {
 
 typedef enum {
     QR_VIEW_NONE = 0,
-    QR_VIEW_SHOW_CODE,  // Display generated QR code on bottom screen
-    QR_VIEW_SCAN_CAMERA // Stream camera feed to scan QR code from another 3DS
+    QR_VIEW_SHOW_CODE,
+    QR_VIEW_SCAN_CAMERA
 } qr_view_state_t;
 
 void qr_manager_init(void);

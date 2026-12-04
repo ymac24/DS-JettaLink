@@ -3,29 +3,27 @@
 
 static dashboard_theme_id_t s_current_theme = THEME_VW_INDIGO;
 
-// Theme Palettes (RGBA8 format in C2D: C2D_Color32(R, G, B, A))
 static const theme_palette_t s_palettes[THEME_COUNT] = {
     // 0: Classic VW Mk6 Indigo
-    // Distinctive Volkswagen indigo blue backlit dials, glowing red pointers, white MFA LCD center
     {
         .id = THEME_VW_INDIGO,
         .name = "VW Mk6 Indigo",
-        .bg_color          = C2D_Color32(10, 12, 18, 255),    // Deep dash cockpit dark
-        .cluster_bezel     = C2D_Color32(40, 44, 52, 255),    // Brushed aluminum bezel
-        .dial_face         = C2D_Color32(14, 18, 30, 255),    // Dark gauge face
-        .dial_tick_major   = C2D_Color32(230, 235, 255, 255), // Clean bright white ticks
-        .dial_tick_minor   = C2D_Color32(120, 140, 180, 220), // Subtle blue-white ticks
-        .dial_numbers      = C2D_Color32(245, 245, 255, 255), // Crisp white numbers
-        .dial_glow         = C2D_Color32(20, 45, 160, 140),   // Classic VW Indigo Blue backlighting
-        .needle_color      = C2D_Color32(255, 25, 35, 255),   // Vivid glowing red needle
-        .needle_glow       = C2D_Color32(255, 0, 30, 100),    // Red needle neon halo
-        .needle_center_cap = C2D_Color32(28, 32, 40, 255),    // Black gauge hub
-        .text_primary      = C2D_Color32(255, 255, 255, 255), // Pure white
-        .text_secondary    = C2D_Color32(140, 160, 210, 255), // Cool blue secondary
-        .warn_color        = C2D_Color32(255, 140, 0, 255),   // Amber warning
-        .redline_color     = C2D_Color32(255, 30, 30, 255),   // Redline zone
-        .mfa_screen_bg     = C2D_Color32(12, 16, 26, 255),    // Center MFA LCD screen
-        .mfa_screen_text   = C2D_Color32(255, 255, 255, 255), // White dot-matrix text
+        .bg_color          = C2D_Color32(10, 12, 18, 255),
+        .cluster_bezel     = C2D_Color32(40, 44, 52, 255),
+        .dial_face         = C2D_Color32(14, 18, 30, 255),
+        .dial_tick_major   = C2D_Color32(230, 235, 255, 255),
+        .dial_tick_minor   = C2D_Color32(120, 140, 180, 220),
+        .dial_numbers      = C2D_Color32(245, 245, 255, 255),
+        .dial_glow         = C2D_Color32(20, 45, 160, 140),
+        .needle_color      = C2D_Color32(255, 25, 35, 255),
+        .needle_glow       = C2D_Color32(255, 0, 30, 100),
+        .needle_center_cap = C2D_Color32(28, 32, 40, 255),
+        .text_primary      = C2D_Color32(255, 255, 255, 255),
+        .text_secondary    = C2D_Color32(140, 160, 210, 255),
+        .warn_color        = C2D_Color32(255, 140, 0, 255),
+        .redline_color     = C2D_Color32(255, 30, 30, 255),
+        .mfa_screen_bg     = C2D_Color32(12, 16, 26, 255),
+        .mfa_screen_text   = C2D_Color32(255, 255, 255, 255),
         .shift_led_off     = C2D_Color32(30, 35, 45, 255),
         .shift_led_green   = C2D_Color32(0, 230, 80, 255),
         .shift_led_yellow  = C2D_Color32(255, 200, 0, 255),
@@ -36,19 +34,18 @@ static const theme_palette_t s_palettes[THEME_COUNT] = {
         .draw_3d_depth     = true
     },
 
-    // 1: Retro Nintendo Game Boy (DMG 4-Shade Pea-Soup Green)
-    // 8-bit retro nostalgia, pixelated styling
+    // 1: Retro Nintendo Game Boy DMG
     {
         .id = THEME_GAMEBOY_RETRO,
         .name = "Game Boy DMG",
-        .bg_color          = C2D_Color32(155, 188, 15, 255),  // Lightest DMG Olive (#9BBC0F)
-        .cluster_bezel     = C2D_Color32(15, 56, 15, 255),    // Darkest Olive (#0F380F)
-        .dial_face         = C2D_Color32(139, 172, 15, 255),  // Light Olive (#8BAC0F)
-        .dial_tick_major   = C2D_Color32(15, 56, 15, 255),    // Darkest Olive
-        .dial_tick_minor   = C2D_Color32(48, 98, 48, 255),    // Dark Olive (#306230)
+        .bg_color          = C2D_Color32(155, 188, 15, 255),
+        .cluster_bezel     = C2D_Color32(15, 56, 15, 255),
+        .dial_face         = C2D_Color32(139, 172, 15, 255),
+        .dial_tick_major   = C2D_Color32(15, 56, 15, 255),
+        .dial_tick_minor   = C2D_Color32(48, 98, 48, 255),
         .dial_numbers      = C2D_Color32(15, 56, 15, 255),
         .dial_glow         = C2D_Color32(139, 172, 15, 80),
-        .needle_color      = C2D_Color32(15, 56, 15, 255),    // Solid dark pixel pointer
+        .needle_color      = C2D_Color32(15, 56, 15, 255),
         .needle_glow       = C2D_Color32(48, 98, 48, 0),
         .needle_center_cap = C2D_Color32(48, 98, 48, 255),
         .text_primary      = C2D_Color32(15, 56, 15, 255),
@@ -68,24 +65,23 @@ static const theme_palette_t s_palettes[THEME_COUNT] = {
     },
 
     // 2: Cyber / Digital Racing
-    // OLED pure black, high-contrast neon cyan, amber telemetry, high-intensity rev bar
     {
         .id = THEME_CYBER_RACING,
         .name = "Cyber Racing",
-        .bg_color          = C2D_Color32(4, 4, 6, 255),       // Pitch OLED black
-        .cluster_bezel     = C2D_Color32(20, 24, 30, 255),    // Dark carbon frame
-        .dial_face         = C2D_Color32(8, 12, 16, 255),     // Dark gunmetal
-        .dial_tick_major   = C2D_Color32(0, 229, 255, 255),   // Electric Cyan
-        .dial_tick_minor   = C2D_Color32(0, 120, 140, 180),   // Dim cyan
+        .bg_color          = C2D_Color32(4, 4, 6, 255),
+        .cluster_bezel     = C2D_Color32(20, 24, 30, 255),
+        .dial_face         = C2D_Color32(8, 12, 16, 255),
+        .dial_tick_major   = C2D_Color32(0, 229, 255, 255),
+        .dial_tick_minor   = C2D_Color32(0, 120, 140, 180),
         .dial_numbers      = C2D_Color32(220, 240, 255, 255),
-        .dial_glow         = C2D_Color32(0, 180, 220, 60),    // Cyan laser glow
-        .needle_color      = C2D_Color32(0, 229, 255, 255),   // Cyan laser needle
+        .dial_glow         = C2D_Color32(0, 180, 220, 60),
+        .needle_color      = C2D_Color32(0, 229, 255, 255),
         .needle_glow       = C2D_Color32(0, 229, 255, 140),
         .needle_center_cap = C2D_Color32(12, 16, 22, 255),
-        .text_primary      = C2D_Color32(0, 240, 255, 255),   // Electric Cyan
-        .text_secondary    = C2D_Color32(255, 180, 0, 255),   // Warning Amber
+        .text_primary      = C2D_Color32(0, 240, 255, 255),
+        .text_secondary    = C2D_Color32(255, 180, 0, 255),
         .warn_color        = C2D_Color32(255, 179, 0, 255),
-        .redline_color     = C2D_Color32(255, 23, 68, 255),   // Neon Crimson
+        .redline_color     = C2D_Color32(255, 23, 68, 255),
         .mfa_screen_bg     = C2D_Color32(10, 14, 20, 255),
         .mfa_screen_text   = C2D_Color32(0, 240, 255, 255),
         .shift_led_off     = C2D_Color32(20, 25, 35, 255),
