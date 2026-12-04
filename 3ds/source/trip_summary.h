@@ -11,10 +11,27 @@
 extern "C" {
 #endif
 
+typedef enum {
+    TRIP_CAT_NONE     = 0,
+    TRIP_CAT_COMMUTE  = 1,
+    TRIP_CAT_ERRANDS  = 2,
+    TRIP_CAT_ROADTRIP = 3,
+    TRIP_CAT_SPIRITED = 4,
+    TRIP_CAT_COUNT    = 5
+} trip_category_t;
+
 typedef struct {
-    // STRICT DEFAULTS: BOTH OFF (User choices persisted in layout.cfg)
+    // STRICT DEFAULTS: ALL OPT-INS OFF (User choices persisted in layout.cfg)
     bool  trip_summary_enabled;
     bool  last_parked_pin_enabled;
+    bool  startup_trip_prompt_enabled; // V3.15: Select trip category on each car fire-up (OFF default)
+
+    // Startup Trip Selector state
+    bool    startup_prompt_active;
+    uint8_t active_trip_cat;
+    char    active_trip_name[24];
+    bool    trip_ended_pin_ready;
+    char    maps_pin_status[56];
 
     // Live session tracking
     bool  engine_was_running;
@@ -58,6 +75,17 @@ bool trip_summary_is_enabled(void);
 void trip_summary_set_parked_pin_enabled(bool enabled);
 void trip_summary_toggle_parked_pin(void);
 bool trip_summary_is_parked_pin_enabled(void);
+
+// V3.15 Startup Trip Selector & On-Request Google Maps Phone Push
+void trip_summary_set_startup_prompt_enabled(bool enabled);
+void trip_summary_toggle_startup_prompt(void);
+bool trip_summary_is_startup_prompt_enabled(void);
+void trip_summary_open_trip_selector(void);
+void trip_summary_select_trip(trip_category_t cat);
+void trip_summary_dismiss_trip_selector(void);
+bool trip_summary_is_startup_prompt_active(void);
+const char* trip_summary_get_cat_name(trip_category_t cat);
+bool trip_summary_send_maps_pin_to_phone(float cur_lat, float cur_lon, bool gps_fix, bool show_qr);
 
 void trip_summary_dismiss_overlay(void);
 bool trip_summary_is_overlay_active(void);

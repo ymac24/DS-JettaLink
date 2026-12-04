@@ -983,7 +983,7 @@ void ui_render_hw_selector_top(void) {
 
     C2D_DrawRectSolid(0, 0, 0.0f, 400, 240, C2D_Color32(12, 16, 26, 255));
     C2D_DrawRectSolid(0, 0, 0.1f, 400, 32.0f, C2D_Color32(20, 40, 80, 255));
-    draw_label(16, 8, 0.5f, 0.44f, C2D_Color32(255, 255, 255, 255), "VW JETTA 3DS PRO V3.1 - HARDWARE PROFILE");
+    draw_label(16, 8, 0.5f, 0.44f, C2D_Color32(255, 255, 255, 255), "VW JETTA 3DS PRO V3.15 - HARDWARE PROFILE");
 
     char det_buf[80];
     snprintf(det_buf, sizeof(det_buf), "Auto-Detected System: %s",
@@ -1244,6 +1244,30 @@ void ui_render_bottom_screen(void) {
 
         C2D_DrawRectSolid(166, 140, 0.25f, 140, 56, C2D_Color32(60, 68, 84, 255));
         draw_label(186, 158, 0.5f, 0.34f, C2D_Color32(255, 255, 255, 255), "DISMISS (B)");
+        return;
+    }
+
+    // V3.15 Opt-In Startup Trip Selector Modal (On Engine Fire-Up or Manual Pick Trip)
+    if (trip_summary_is_startup_prompt_active()) {
+        C2D_DrawRectSolid(10, 12, 0.2f, 300, 214, C2D_Color32(14, 22, 34, 255));
+        C2D_DrawRectSolid(10, 12, 0.25f, 300, 26, C2D_Color32(10, 125, 175, 255));
+        draw_label(18, 18, 0.5f, 0.36f, C2D_Color32(255, 255, 255, 255), "SELECT TRIP FOR THIS DRIVE");
+        draw_label(18, 44, 0.5f, 0.28f, C2D_Color32(185, 225, 255, 255), "Resets fuel/trip stats & tags Maps Pin on shutdown:");
+
+        C2D_DrawRectSolid(14, 72, 0.25f, 140, 54, C2D_Color32(20, 115, 165, 255));
+        draw_label(36, 91, 0.5f, 0.34f, C2D_Color32(255, 255, 255, 255), "1. COMMUTE");
+
+        C2D_DrawRectSolid(166, 72, 0.25f, 140, 54, C2D_Color32(15, 135, 105, 255));
+        draw_label(188, 91, 0.5f, 0.34f, C2D_Color32(255, 255, 255, 255), "2. ERRANDS");
+
+        C2D_DrawRectSolid(14, 134, 0.25f, 140, 54, C2D_Color32(115, 80, 175, 255));
+        draw_label(30, 153, 0.5f, 0.34f, C2D_Color32(255, 255, 255, 255), "3. ROAD TRIP");
+
+        C2D_DrawRectSolid(166, 134, 0.25f, 140, 54, C2D_Color32(185, 55, 45, 255));
+        draw_label(178, 153, 0.5f, 0.34f, C2D_Color32(255, 255, 255, 255), "4. SPORT / FUN");
+
+        C2D_DrawRectSolid(14, 194, 0.25f, 292, 26, C2D_Color32(55, 62, 78, 255));
+        draw_label(94, 200, 0.5f, 0.30f, C2D_Color32(230, 235, 245, 255), "SKIP / DISMISS (B)");
         return;
     }
 
@@ -1590,16 +1614,21 @@ void ui_render_bottom_screen(void) {
             draw_label(171, 121, 0.5f, 0.28f, C2D_Color32(255, 255, 255, 255),
                        media_bridge_is_live_weather_enabled() ? "Live Weather: ON" : "Live Weather: OFF");
 
-            // Row 5 (y=142..164): Pro V3.1 #8 Ignition-OFF Trip Summary | Auto Last Parked Pin (BOTH OFF Default)
+            // Row 5 (y=142..164): Trip Summary | Parked Pin | Startup Trip Prompt (ALL OFF Default)
             u32 tsm_c = trip_summary_is_enabled() ? C2D_Color32(0, 140, 155, 255) : C2D_Color32(60, 65, 80, 255);
-            C2D_DrawRectSolid(10, 142, 0.2f, 145, 22.0f, tsm_c);
-            draw_label(16, 146, 0.5f, 0.28f, C2D_Color32(255, 255, 255, 255),
-                       trip_summary_is_enabled() ? "Trip Summary: ON" : "Trip Summary: OFF");
+            C2D_DrawRectSolid(10, 142, 0.2f, 97, 22.0f, tsm_c);
+            draw_label(14, 146, 0.5f, 0.25f, C2D_Color32(255, 255, 255, 255),
+                       trip_summary_is_enabled() ? "TripSum:ON" : "TripSum:OFF");
 
             u32 pk_c = trip_summary_is_parked_pin_enabled() ? C2D_Color32(0, 145, 95, 255) : C2D_Color32(60, 65, 80, 255);
-            C2D_DrawRectSolid(165, 142, 0.2f, 145, 22.0f, pk_c);
-            draw_label(171, 146, 0.5f, 0.28f, C2D_Color32(255, 255, 255, 255),
-                       trip_summary_is_parked_pin_enabled() ? "Parked Pin: ON" : "Parked Pin: OFF");
+            C2D_DrawRectSolid(111, 142, 0.2f, 97, 22.0f, pk_c);
+            draw_label(115, 146, 0.5f, 0.25f, C2D_Color32(255, 255, 255, 255),
+                       trip_summary_is_parked_pin_enabled() ? "ParkPin:ON" : "ParkPin:OFF");
+
+            u32 spr_c = trip_summary_is_startup_prompt_enabled() ? C2D_Color32(15, 130, 185, 255) : C2D_Color32(60, 65, 80, 255);
+            C2D_DrawRectSolid(212, 142, 0.2f, 98, 22.0f, spr_c);
+            draw_label(216, 146, 0.5f, 0.25f, C2D_Color32(255, 255, 255, 255),
+                       trip_summary_is_startup_prompt_enabled() ? "TripPrm:ON" : "TripPrm:OFF");
 
             // Row 6 (y=168..192): Gas Price +/- & Grade/Gear Advisor
             C2D_DrawRectSolid(10, 168, 0.2f, 38, 24.0f, C2D_Color32(50, 60, 80, 255));
@@ -1617,9 +1646,15 @@ void ui_render_bottom_screen(void) {
             draw_label(218, 174, 0.5f, 0.28f, C2D_Color32(255, 255, 255, 255),
                        env_is_grade_advisor_enabled() ? "Grade: ON" : "Grade: OFF");
 
-            // Row 7 (y=196..220): Wi-Fi Hotspot Gas Price Update
-            C2D_DrawRectSolid(10, 196, 0.2f, 300, 24.0f, C2D_Color32(30, 120, 180, 255));
-            draw_label(24, 201, 0.5f, 0.32f, C2D_Color32(255, 255, 255, 255), "UPDATE GAS PRICE OVER WI-FI HOTSPOT");
+            // Row 7 (y=196..220): Wi-Fi Gas $ | Pick Trip | Send Maps Pin (Phone + QR)
+            C2D_DrawRectSolid(10, 196, 0.2f, 97, 24.0f, C2D_Color32(30, 105, 165, 255));
+            draw_label(14, 202, 0.5f, 0.25f, C2D_Color32(255, 255, 255, 255), "WiFi Gas $");
+
+            C2D_DrawRectSolid(111, 196, 0.2f, 97, 24.0f, C2D_Color32(85, 70, 145, 255));
+            draw_label(116, 202, 0.5f, 0.25f, C2D_Color32(255, 255, 255, 255), "Pick Trip");
+
+            C2D_DrawRectSolid(212, 196, 0.2f, 98, 24.0f, C2D_Color32(15, 145, 95, 255));
+            draw_label(216, 202, 0.5f, 0.24f, C2D_Color32(255, 255, 255, 255), "Send Maps Pin");
             break;
         }
 
@@ -1696,7 +1731,7 @@ void ui_render_bottom_screen(void) {
             u32 clr_c = g_dtc_scanner.clear_armed ? C2D_Color32(215, 120, 15, 255) : C2D_Color32(150, 40, 40, 255);
             C2D_DrawRectSolid(210, 160, 0.2f, 100, 22.0f, clr_c);
             draw_label(215, 164, 0.5f, 0.26f, C2D_Color32(255, 255, 255, 255),
-                       g_dtc_scanner.clear_armed ? "PRESS X+Y" : "CLEAR (0RPM)");
+                       g_dtc_scanner.clear_armed ? "PRESS X+Y" : "CLEAR DTCs");
 
             // DTC Status & Plain-English VW 07K/09G Description Box (y=185..222)
             C2D_DrawRectSolid(10, 185, 0.2f, 300, 36.0f, C2D_Color32(22, 28, 42, 255));
@@ -1708,7 +1743,7 @@ void ui_render_bottom_screen(void) {
                          g_dtc_scanner.selected_idx + 1, g_dtc_scanner.code_count, de->code, de->desc);
                 draw_label(14, 203, 0.5f, 0.24f, de->critical ? C2D_Color32(255, 95, 95, 255) : C2D_Color32(180, 235, 255, 255), dtc_line);
             } else {
-                draw_label(14, 203, 0.5f, 0.24f, pal->text_secondary, "On-demand Mode 03/04 scanner with 42+ VW 07K/09G codes.");
+                draw_label(14, 203, 0.5f, 0.24f, pal->text_secondary, "Mode 03/04 on-the-go scanner with 42+ VW 07K/09G codes.");
             }
             break;
         }
@@ -2161,6 +2196,20 @@ void ui_handle_touch(touchPosition touch, u32 kDown) {
         return;
     }
 
+    // V3.15 Handle Opt-In Startup Trip Selector Modal
+    if (trip_summary_is_startup_prompt_active()) {
+        if (touch.py >= 72 && touch.py <= 126) {
+            trip_summary_select_trip((touch.px < 160) ? TRIP_CAT_COMMUTE : TRIP_CAT_ERRANDS);
+            fuel_coach_reset_trip();
+        } else if (touch.py >= 134 && touch.py <= 188) {
+            trip_summary_select_trip((touch.px < 160) ? TRIP_CAT_ROADTRIP : TRIP_CAT_SPIRITED);
+            fuel_coach_reset_trip();
+        } else if (touch.py >= 194 && touch.py <= 220) {
+            trip_summary_dismiss_trip_selector();
+        }
+        return;
+    }
+
     // Pro V3.1 #12 Touch Lock Guard: ignore accidental screen taps (Hold SELECT 1s or hotkey to unlock)
     if (controls_is_touch_locked()) {
         return;
@@ -2335,10 +2384,11 @@ void ui_handle_touch(touchPosition touch, u32 kDown) {
                 else media_bridge_toggle_live_weather();
                 layout_request_save_debounced();
             }
-            // Row 5 (y=142..164): #8 Trip Summary | #8 Last Parked Pin
+            // Row 5 (y=142..164): Trip Summary | Parked Pin | Startup Trip Prompt
             else if (touch.py >= 142 && touch.py <= 165) {
-                if (touch.px < 160) trip_summary_toggle();
-                else trip_summary_toggle_parked_pin();
+                if (touch.px < 109) trip_summary_toggle();
+                else if (touch.px <= 210) trip_summary_toggle_parked_pin();
+                else trip_summary_toggle_startup_prompt();
                 layout_request_save_debounced();
             }
             // Row 6 (y=168..192): Gas Price +/- & Grade Advisor
@@ -2348,10 +2398,19 @@ void ui_handle_touch(touchPosition touch, u32 kDown) {
                 else if (touch.px >= 210) env_toggle_grade_advisor();
                 layout_request_save_debounced();
             }
-            // Row 7 (y=196..220): Wi-Fi Hotspot Gas Price Update
+            // Row 7 (y=196..220): Wi-Fi Gas $ | Pick Trip | Send Maps Pin (Phone + QR)
             else if (touch.py >= 196 && touch.py <= 222) {
-                fuel_coach_update_price_wifi();
-                layout_request_save_debounced();
+                if (touch.px < 109) {
+                    fuel_coach_update_price_wifi();
+                    layout_request_save_debounced();
+                } else if (touch.px <= 210) {
+                    trip_summary_open_trip_selector();
+                } else {
+                    float lat = g_telemetry.values[PID_GPS_LATITUDE];
+                    float lon = g_telemetry.values[PID_GPS_LONGITUDE];
+                    bool  fix = (g_telemetry.values[PID_GPS_FIX_STATUS] >= 1.0f);
+                    trip_summary_send_maps_pin_to_phone(lat, lon, fix, true);
+                }
             }
             break;
 
@@ -2531,7 +2590,7 @@ void ui_handle_touch(touchPosition touch, u32 kDown) {
             if (touch.py >= 50 && touch.py <= 82) {
                 qr_manager_show_current_layout();
             } else if (touch.py >= 84 && touch.py <= 116) {
-                qr_manager_import_from_file("sdmc:/3ds/jetta_telemetry_pro_v3_1/import_qr.txt");
+                qr_manager_import_from_file("sdmc:/3ds/jetta_telemetry_pro_v3_15/import_qr.txt");
             } else if (touch.py >= 118 && touch.py <= 150) {
                 qr_manager_start_scanner();
             } else if (touch.py >= 168 && touch.py <= 198) {
@@ -2600,11 +2659,25 @@ void ui_handle_keys(u32 kDown, u32 kHeld) {
             return;
         }
     }
-    if (trip_summary_is_overlay_active() && (kDown & KEY_B)) {
-        trip_summary_dismiss_overlay();
+    if (trip_summary_is_startup_prompt_active() && (kDown & KEY_B)) {
+        trip_summary_dismiss_trip_selector();
         return;
     }
-    // #6 Safe 2-Step OBD-II Mode 04 DTC Clear Confirmation (Press X + Y while RPM == 0)
+    if (trip_summary_is_overlay_active()) {
+        if (kDown & KEY_A) {
+            float lat = g_telemetry.values[PID_GPS_LATITUDE];
+            float lon = g_telemetry.values[PID_GPS_LONGITUDE];
+            bool  fix = (g_telemetry.values[PID_GPS_FIX_STATUS] >= 1.0f);
+            trip_summary_send_maps_pin_to_phone(lat, lon, fix, true);
+            trip_summary_dismiss_overlay();
+            return;
+        }
+        if (kDown & KEY_B) {
+            trip_summary_dismiss_overlay();
+            return;
+        }
+    }
+    // Safe 2-Step OBD-II Mode 04 DTC Clear Confirmation (Press X + Y, works on-the-go)
     if (g_dtc_scanner.clear_armed && (kHeld & KEY_X) && (kHeld & KEY_Y)) {
         float cur_rpm = telemetry_get_value(PID_ENGINE_RPM, UNITS_IMPERIAL);
         dtc_scanner_confirm_clear(cur_rpm);

@@ -20,7 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define CONFIG_PATH "sdmc:/3ds/jetta_telemetry_pro_v3_1/layout.cfg"
+#define CONFIG_PATH "sdmc:/3ds/jetta_telemetry_pro_v3_15/layout.cfg"
 
 static layout_config_t s_config;
 static bool            s_save_pending = false;
@@ -165,6 +165,7 @@ void layout_reset_defaults(void) {
     s_config.stealth_auto_prompt_enabled   = false;
     s_config.trip_summary_enabled          = false;
     s_config.last_parked_pin_enabled       = false;
+    s_config.startup_trip_prompt_enabled   = false;
     s_config.live_weather_enabled          = false;
     s_config.tactile_clicks_enabled        = false;
     s_config.touch_lock_enabled            = false;
@@ -247,6 +248,7 @@ void layout_apply_to_subsystems(void) {
     day_night_set_stealth_auto_prompt_enabled(s_config.stealth_auto_prompt_enabled);
     trip_summary_set_enabled(s_config.trip_summary_enabled);
     trip_summary_set_parked_pin_enabled(s_config.last_parked_pin_enabled);
+    trip_summary_set_startup_prompt_enabled(s_config.startup_trip_prompt_enabled);
     synth_set_tactile_clicks_enabled(s_config.tactile_clicks_enabled);
     controls_set_touch_lock(s_config.touch_lock_enabled);
 
@@ -436,6 +438,7 @@ bool layout_load_from_sd(void) {
         else if (sscanf(line, "stealth_prompt=%d", &ival) == 1) s_config.stealth_auto_prompt_enabled = (ival != 0);
         else if (sscanf(line, "trip_summary=%d", &ival) == 1) s_config.trip_summary_enabled = (ival != 0);
         else if (sscanf(line, "parked_pin=%d", &ival) == 1) s_config.last_parked_pin_enabled = (ival != 0);
+        else if (sscanf(line, "startup_trip_prompt=%d", &ival) == 1) s_config.startup_trip_prompt_enabled = (ival != 0);
         else if (sscanf(line, "live_weather=%d", &ival) == 1) s_config.live_weather_enabled = (ival != 0);
         else if (sscanf(line, "tactile_clicks=%d", &ival) == 1) s_config.tactile_clicks_enabled = (ival != 0);
         else if (sscanf(line, "touch_lock=%d", &ival) == 1) s_config.touch_lock_enabled = (ival != 0);
@@ -516,12 +519,13 @@ bool layout_save_to_sd(void) {
     s_config.stealth_auto_prompt_enabled= day_night_is_stealth_auto_prompt_enabled();
     s_config.trip_summary_enabled       = trip_summary_is_enabled();
     s_config.last_parked_pin_enabled    = trip_summary_is_parked_pin_enabled();
+    s_config.startup_trip_prompt_enabled= trip_summary_is_startup_prompt_enabled();
     s_config.live_weather_enabled       = media_bridge_is_live_weather_enabled();
     s_config.tactile_clicks_enabled     = synth_is_tactile_clicks_enabled();
     s_config.touch_lock_enabled         = controls_is_touch_locked();
     s_config.theme                   = theme_get_current();
 
-    fprintf(f, "# Jetta 3DS Telemetry Pro V3.1 Configuration\n");
+    fprintf(f, "# Jetta 3DS Telemetry Pro V3.15 Configuration\n");
     fprintf(f, "style=%d\n", s_config.style);
     fprintf(f, "theme=%d\n", s_config.theme);
     fprintf(f, "units=%d\n", s_config.units);
@@ -596,6 +600,7 @@ bool layout_save_to_sd(void) {
     fprintf(f, "stealth_prompt=%d\n", s_config.stealth_auto_prompt_enabled ? 1 : 0);
     fprintf(f, "trip_summary=%d\n", s_config.trip_summary_enabled ? 1 : 0);
     fprintf(f, "parked_pin=%d\n", s_config.last_parked_pin_enabled ? 1 : 0);
+    fprintf(f, "startup_trip_prompt=%d\n", s_config.startup_trip_prompt_enabled ? 1 : 0);
     fprintf(f, "live_weather=%d\n", s_config.live_weather_enabled ? 1 : 0);
     fprintf(f, "tactile_clicks=%d\n", s_config.tactile_clicks_enabled ? 1 : 0);
     fprintf(f, "touch_lock=%d\n", s_config.touch_lock_enabled ? 1 : 0);
@@ -683,6 +688,7 @@ bool layout_export_qr_string(char* out_buf, size_t buf_len) {
     s_config.stealth_auto_prompt_enabled= day_night_is_stealth_auto_prompt_enabled();
     s_config.trip_summary_enabled       = trip_summary_is_enabled();
     s_config.last_parked_pin_enabled    = trip_summary_is_parked_pin_enabled();
+    s_config.startup_trip_prompt_enabled= trip_summary_is_startup_prompt_enabled();
     s_config.live_weather_enabled       = media_bridge_is_live_weather_enabled();
     s_config.tactile_clicks_enabled     = synth_is_tactile_clicks_enabled();
     s_config.touch_lock_enabled         = controls_is_touch_locked();
@@ -748,6 +754,7 @@ bool layout_export_qr_string(char* out_buf, size_t buf_len) {
     if (s_config.live_weather_enabled)          ext_flags |= (1UL << 22);
     if (s_config.tactile_clicks_enabled)        ext_flags |= (1UL << 23);
     if (s_config.touch_lock_enabled)            ext_flags |= (1UL << 24);
+    if (s_config.startup_trip_prompt_enabled)   ext_flags |= (1UL << 25);
 
     // Pack 8 gauge slot PIDs (4 bits each = 32-bit word)
     uint32_t slot_mask = 0;
@@ -756,7 +763,7 @@ bool layout_export_qr_string(char* out_buf, size_t buf_len) {
     }
 
     snprintf(out_buf, buf_len,
-             "VW31:%d:%d:%d:%d:%.2f:%.2f:%.2f:%.2f:%.2f:%.2f:%lX:%.2f:%d:%lu:%d:%.2f:%d:%d:%d:%08lX:%d:%d:%lX:%d:%d",
+             "VW315:%d:%d:%d:%d:%.2f:%.2f:%.2f:%.2f:%.2f:%.2f:%lX:%.2f:%d:%lu:%d:%.2f:%d:%d:%d:%08lX:%d:%d:%lX:%d:%d",
              s_config.style, s_config.theme, s_config.units, s_config.conn_mode,
              s_config.gauge_scale, s_config.tile_scale, s_config.text_scale,
              s_config.model_3d_scale, s_config.shift_bar_scale, s_config.map_scale,
@@ -773,16 +780,21 @@ bool layout_export_qr_string(char* out_buf, size_t buf_len) {
 bool layout_import_qr_string(const char* in_str) {
     if (!in_str) return false;
 
-    // Check for V3.1 / V3.0 / V2.5 / V2.4 format with all features
-    if (strncmp(in_str, "VW31:", 5) == 0 || strncmp(in_str, "VW30:", 5) == 0 ||
-        strncmp(in_str, "VW25:", 5) == 0 || strncmp(in_str, "VW24:", 5) == 0) {
+    // Check for V3.15 / V3.1 / V3.0 / V2.5 / V2.4 format with all features
+    bool is_v315 = (strncmp(in_str, "VW315:", 6) == 0);
+    bool is_v31  = (strncmp(in_str, "VW31:", 5) == 0);
+    bool is_v30  = (strncmp(in_str, "VW30:", 5) == 0);
+    bool is_v25  = (strncmp(in_str, "VW25:", 5) == 0);
+    bool is_v24  = (strncmp(in_str, "VW24:", 5) == 0);
+    if (is_v315 || is_v31 || is_v30 || is_v25 || is_v24) {
         int style, theme, units, conn, mii_m, synth_t, sl_src, sl_val, verb;
         int sp_l = 0, sp_r = 1;
         int day_thm = THEME_VW_INDIGO, ngt_thm = THEME_STEALTH_OLED_RED;
         float g_scale, ti_scale, tx_scale, m3_scale, sh_scale, mp_scale, gas_p, synth_vol;
         unsigned long flags, mii_b, slot_m, ext_flags = 0;
 
-        int parsed = sscanf(in_str + 5, "%d:%d:%d:%d:%f:%f:%f:%f:%f:%f:%lx:%f:%d:%lu:%d:%f:%d:%d:%d:%lx:%d:%d:%lx:%d:%d",
+        const char* payload = is_v315 ? (in_str + 6) : (in_str + 5);
+        int parsed = sscanf(payload, "%d:%d:%d:%d:%f:%f:%f:%f:%f:%f:%lx:%f:%d:%lu:%d:%f:%d:%d:%d:%lx:%d:%d:%lx:%d:%d",
                             &style, &theme, &units, &conn,
                             &g_scale, &ti_scale, &tx_scale, &m3_scale, &sh_scale, &mp_scale,
                             &flags, &gas_p, &mii_m, &mii_b,
@@ -846,7 +858,7 @@ bool layout_import_qr_string(const char* in_str) {
                 s_config.config_sync_server_enabled = (s_config.config_sync_server_persist && ((ext_flags & (1UL << 3)) != 0));
                 if (day_thm >= 0 && day_thm < THEME_COUNT) s_config.auto_day_theme = (dashboard_theme_id_t)day_thm;
                 if (ngt_thm >= 0 && ngt_thm < THEME_COUNT) s_config.auto_night_theme = (dashboard_theme_id_t)ngt_thm;
-                if (strncmp(in_str, "VW31:", 5) == 0 || strncmp(in_str, "VW30:", 5) == 0 || strncmp(in_str, "VW25:", 5) == 0) {
+                if (is_v315 || is_v31 || is_v30 || is_v25) {
                     s_config.hw_model = ((ext_flags & (1UL << 4)) != 0) ? 1 : 0;
                     s_config.bottom_half_rate_enabled = ((ext_flags & (1UL << 6)) != 0);
                     s_config.hw_model_selected = ((ext_flags & (1UL << 7)) != 0);
@@ -857,13 +869,13 @@ bool layout_import_qr_string(const char* in_str) {
                     g_power.power_saver_active = s_config.power_saver_enabled;
                     power_saver_save_to_sd();
                 }
-                if (strncmp(in_str, "VW31:", 5) == 0 || strncmp(in_str, "VW30:", 5) == 0) {
+                if (is_v315 || is_v31 || is_v30) {
                     s_config.music_receiver_enabled = ((ext_flags & (1UL << 8)) != 0);
                     s_config.spotify_remote_enabled = ((ext_flags & (1UL << 9)) != 0);
                     uint8_t msrc = (uint8_t)((ext_flags >> 10) & 0x3);
                     if (msrc < MEDIA_SOURCE_COUNT) s_config.media_source_mode = msrc;
                 }
-                if (strncmp(in_str, "VW31:", 5) == 0) {
+                if (is_v315 || is_v31) {
                     s_config.led_master_enabled          = ((ext_flags & (1UL << 12)) != 0);
                     s_config.led_alerts_enabled          = ((ext_flags & (1UL << 13)) != 0);
                     s_config.led_nav_cues_enabled        = ((ext_flags & (1UL << 14)) != 0);
@@ -877,6 +889,7 @@ bool layout_import_qr_string(const char* in_str) {
                     s_config.live_weather_enabled        = ((ext_flags & (1UL << 22)) != 0);
                     s_config.tactile_clicks_enabled      = ((ext_flags & (1UL << 23)) != 0);
                     s_config.touch_lock_enabled          = ((ext_flags & (1UL << 24)) != 0);
+                    s_config.startup_trip_prompt_enabled = is_v315 ? ((ext_flags & (1UL << 25)) != 0) : false;
                 }
             }
 

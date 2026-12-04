@@ -21,7 +21,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define CONTROLS_CONFIG_PATH "sdmc:/3ds/jetta_telemetry_pro_v3_1/controls.cfg"
+#define CONTROLS_CONFIG_PATH "sdmc:/3ds/jetta_telemetry_pro_v3_15/controls.cfg"
 
 controls_state_t g_controls;
 static nav_verbosity_t s_last_unmuted_verbosity = NAV_VERBOSITY_DETAILED;

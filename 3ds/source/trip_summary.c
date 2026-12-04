@@ -1,10 +1,11 @@
 #include "trip_summary.h"
 #include "media_bridge.h"
+#include "qr_manager.h"
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
 
-#define LAST_PARKED_PATH "sdmc:/3ds/jetta_telemetry_pro_v3_1/last_parked.cfg"
+#define LAST_PARKED_PATH "sdmc:/3ds/jetta_telemetry_pro_v3_15/last_parked.cfg"
 
 trip_summary_state_t g_trip_summary;
 static C2D_TextBuf   s_sum_text_buf = NULL;
@@ -16,12 +17,25 @@ static void draw_sum_text(float x, float y, float z, float scale, u32 col, const
     C2D_DrawText(&t, C2D_WithColor, x, y, z, scale, scale, col);
 }
 
+const char* trip_summary_get_cat_name(trip_category_t cat) {
+    switch (cat) {
+        case TRIP_CAT_COMMUTE:  return "Commute";
+        case TRIP_CAT_ERRANDS:  return "Errands";
+        case TRIP_CAT_ROADTRIP: return "Road Trip";
+        case TRIP_CAT_SPIRITED: return "Sport / Fun";
+        default:                return "Drive";
+    }
+}
+
 void trip_summary_init(void) {
     memset(&g_trip_summary, 0, sizeof(g_trip_summary));
-    // STRICT DEFAULTS: BOTH OFF (User choice persistence via layout.cfg)
-    g_trip_summary.trip_summary_enabled    = false;
-    g_trip_summary.last_parked_pin_enabled = false;
-    g_trip_summary.min_batt_v              = 14.2f;
+    // STRICT DEFAULTS: ALL OPT-IN TRIP FEATURES OFF (User choice persistence via layout.cfg)
+    g_trip_summary.trip_summary_enabled        = false;
+    g_trip_summary.last_parked_pin_enabled     = false;
+    g_trip_summary.startup_trip_prompt_enabled = false;
+    g_trip_summary.min_batt_v                  = 14.2f;
+    strncpy(g_trip_summary.active_trip_name, "Drive", sizeof(g_trip_summary.active_trip_name) - 1);
+    strncpy(g_trip_summary.maps_pin_status, "Maps Pin: Idle", sizeof(g_trip_summary.maps_pin_status) - 1);
     s_sum_text_buf = C2D_TextBufNew(1024);
     trip_summary_load_parked_pin();
 }
@@ -58,6 +72,71 @@ bool trip_summary_is_parked_pin_enabled(void) {
     return g_trip_summary.last_parked_pin_enabled;
 }
 
+void trip_summary_set_startup_prompt_enabled(bool enabled) {
+    g_trip_summary.startup_trip_prompt_enabled = enabled;
+    if (!enabled) g_trip_summary.startup_prompt_active = false;
+}
+
+void trip_summary_toggle_startup_prompt(void) {
+    trip_summary_set_startup_prompt_enabled(!g_trip_summary.startup_trip_prompt_enabled);
+}
+
+bool trip_summary_is_startup_prompt_enabled(void) {
+    return g_trip_summary.startup_trip_prompt_enabled;
+}
+
+void trip_summary_open_trip_selector(void) {
+    g_trip_summary.startup_prompt_active = true;
+}
+
+void trip_summary_select_trip(trip_category_t cat) {
+    if (cat >= TRIP_CAT_COUNT) cat = TRIP_CAT_NONE;
+    g_trip_summary.active_trip_cat = (uint8_t)cat;
+    strncpy(g_trip_summary.active_trip_name, trip_summary_get_cat_name(cat),
+            sizeof(g_trip_summary.active_trip_name) - 1);
+    g_trip_summary.startup_prompt_active = false;
+    g_trip_summary.trip_start_ms = osGetTime();
+}
+
+void trip_summary_dismiss_trip_selector(void) {
+    g_trip_summary.startup_prompt_active = false;
+}
+
+bool trip_summary_is_startup_prompt_active(void) {
+    return g_trip_summary.startup_prompt_active;
+}
+
+bool trip_summary_send_maps_pin_to_phone(float cur_lat, float cur_lon, bool gps_fix, bool show_qr) {
+    float use_lat = g_trip_summary.has_parked_pin ? g_trip_summary.parked_lat : cur_lat;
+    float use_lon = g_trip_summary.has_parked_pin ? g_trip_summary.parked_lon : cur_lon;
+
+    if (gps_fix && (cur_lat != 0.0f || cur_lon != 0.0f) && !g_trip_summary.trip_ended_pin_ready) {
+        use_lat = cur_lat;
+        use_lon = cur_lon;
+    }
+
+    if (use_lat == 0.0f && use_lon == 0.0f) {
+        strncpy(g_trip_summary.maps_pin_status, "No GPS Pin Available", sizeof(g_trip_summary.maps_pin_status) - 1);
+        return false;
+    }
+
+    g_trip_summary.has_parked_pin = true;
+    g_trip_summary.parked_lat = use_lat;
+    g_trip_summary.parked_lon = use_lon;
+    trip_summary_save_parked_pin();
+
+    bool ok = media_bridge_send_maps_pin(use_lat, use_lon, g_trip_summary.active_trip_cat, true);
+    char maps_url[96];
+    snprintf(maps_url, sizeof(maps_url), "https://maps.google.com/?q=%.6f,%.6f", use_lat, use_lon);
+
+    snprintf(g_trip_summary.maps_pin_status, sizeof(g_trip_summary.maps_pin_status),
+             ok ? "Maps Pin Sent -> Phone/QR" : "Maps Pin Saved -> QR Only");
+    if (show_qr) {
+        qr_manager_generate(maps_url, "GOOGLE MAPS PARKED PIN");
+    }
+    return true;
+}
+
 void trip_summary_dismiss_overlay(void) {
     g_trip_summary.overlay_active = false;
 }
@@ -69,9 +148,10 @@ bool trip_summary_is_overlay_active(void) {
 bool trip_summary_save_parked_pin(void) {
     FILE* f = fopen(LAST_PARKED_PATH, "w");
     if (!f) return false;
-    fprintf(f, "# Jetta 3DS Pro V3.1 Last Parked GPS Pin\n");
-    fprintf(f, "lat=%.6f\nlon=%.6f\ntime=%s\n",
-            g_trip_summary.parked_lat, g_trip_summary.parked_lon, g_trip_summary.parked_time_str);
+    fprintf(f, "# Jetta 3DS Pro V3.15 Last Parked GPS Pin\n");
+    fprintf(f, "lat=%.6f\nlon=%.6f\ntime=%s\ntrip=%s\n",
+            g_trip_summary.parked_lat, g_trip_summary.parked_lon,
+            g_trip_summary.parked_time_str, g_trip_summary.active_trip_name);
     fclose(f);
     return true;
 }
@@ -85,6 +165,7 @@ bool trip_summary_load_parked_pin(void) {
         if (sscanf(line, "lat=%f", &g_trip_summary.parked_lat) == 1) got_lat = true;
         else if (sscanf(line, "lon=%f", &g_trip_summary.parked_lon) == 1) got_lon = true;
         else if (sscanf(line, "time=%31[^\r\n]", g_trip_summary.parked_time_str) == 1) {}
+        else if (sscanf(line, "trip=%23[^\r\n]", g_trip_summary.active_trip_name) == 1) {}
     }
     fclose(f);
     g_trip_summary.has_parked_pin = (got_lat && got_lon);
@@ -100,22 +181,28 @@ void trip_summary_update(float rpm, float speed_mph, float ect_c, float atf_c, f
         g_trip_summary.overlay_active = false;
     }
 
-    if (!g_trip_summary.trip_summary_enabled && !g_trip_summary.last_parked_pin_enabled) {
+    if (!g_trip_summary.trip_summary_enabled &&
+        !g_trip_summary.last_parked_pin_enabled &&
+        !g_trip_summary.startup_trip_prompt_enabled) {
         return;
     }
 
     if (rpm >= 500.0f) {
         if (!g_trip_summary.engine_was_running) {
-            // New drive cycle started — reset peaks
-            g_trip_summary.engine_was_running = true;
-            g_trip_summary.shutdown_handled   = false;
-            g_trip_summary.trip_start_ms      = now;
-            g_trip_summary.peak_ect_c         = ect_c;
-            g_trip_summary.peak_atf_c         = atf_c;
-            g_trip_summary.peak_oil_c         = oil_c;
-            g_trip_summary.peak_brake_f       = brake_f;
-            g_trip_summary.min_batt_v         = batt_v;
-            g_trip_summary.overlay_active     = false;
+            // New drive cycle started — reset peaks & prompt for trip category if enabled
+            g_trip_summary.engine_was_running   = true;
+            g_trip_summary.shutdown_handled     = false;
+            g_trip_summary.trip_ended_pin_ready = false;
+            g_trip_summary.trip_start_ms        = now;
+            g_trip_summary.peak_ect_c           = ect_c;
+            g_trip_summary.peak_atf_c           = atf_c;
+            g_trip_summary.peak_oil_c           = oil_c;
+            g_trip_summary.peak_brake_f         = brake_f;
+            g_trip_summary.min_batt_v           = batt_v;
+            g_trip_summary.overlay_active       = false;
+            if (g_trip_summary.startup_trip_prompt_enabled) {
+                g_trip_summary.startup_prompt_active = true;
+            }
         }
         g_trip_summary.engine_off_since_ms = 0;
 
@@ -129,22 +216,19 @@ void trip_summary_update(float rpm, float speed_mph, float ect_c, float atf_c, f
             g_trip_summary.engine_off_since_ms = now;
         } else if ((now - g_trip_summary.engine_off_since_ms) >= 2500) {
             // Ignition-OFF confirmed!
-            g_trip_summary.shutdown_handled   = true;
-            g_trip_summary.engine_was_running = false;
-            g_trip_summary.final_duration_sec = (uint32_t)((now - g_trip_summary.trip_start_ms) / 1000ULL);
-            g_trip_summary.final_distance_mi  = trip_dist_mi;
-            g_trip_summary.final_avg_mpg      = avg_mpg;
-            g_trip_summary.final_fuel_cost    = fuel_cost;
+            g_trip_summary.shutdown_handled      = true;
+            g_trip_summary.engine_was_running    = false;
+            g_trip_summary.startup_prompt_active = false;
+            g_trip_summary.final_duration_sec    = (uint32_t)((now - g_trip_summary.trip_start_ms) / 1000ULL);
+            g_trip_summary.final_distance_mi     = trip_dist_mi;
+            g_trip_summary.final_avg_mpg         = avg_mpg;
+            g_trip_summary.final_fuel_cost       = fuel_cost;
 
-            if (g_trip_summary.trip_summary_enabled) {
-                g_trip_summary.overlay_active   = true;
-                g_trip_summary.overlay_until_ms = now + 15000;
-            }
-
-            if (g_trip_summary.last_parked_pin_enabled && (gps_fix || (lat != 0.0f && lon != 0.0f))) {
-                g_trip_summary.has_parked_pin = true;
-                g_trip_summary.parked_lat = lat;
-                g_trip_summary.parked_lon = lon;
+            if (gps_fix || (lat != 0.0f && lon != 0.0f)) {
+                g_trip_summary.has_parked_pin       = true;
+                g_trip_summary.trip_ended_pin_ready = true;
+                g_trip_summary.parked_lat           = lat;
+                g_trip_summary.parked_lon           = lon;
                 time_t raw;
                 time(&raw);
                 struct tm* ti = localtime(&raw);
@@ -156,7 +240,14 @@ void trip_summary_update(float rpm, float speed_mph, float ect_c, float atf_c, f
                     strncpy(g_trip_summary.parked_time_str, "Parked", sizeof(g_trip_summary.parked_time_str) - 1);
                 }
                 trip_summary_save_parked_pin();
-                media_bridge_send_parked_pin(lat, lon);
+                if (g_trip_summary.last_parked_pin_enabled) {
+                    media_bridge_send_parked_pin(lat, lon);
+                }
+            }
+
+            if (g_trip_summary.trip_summary_enabled) {
+                g_trip_summary.overlay_active   = true;
+                g_trip_summary.overlay_until_ms = now + 15000;
             }
         }
     }
@@ -168,10 +259,11 @@ void trip_summary_render_top(const theme_palette_t* pal) {
 
     C2D_DrawRectSolid(26.0f, 22.0f, 0.70f, 348.0f, 196.0f, C2D_Color32(12, 18, 30, 245));
     C2D_DrawRectSolid(26.0f, 22.0f, 0.72f, 348.0f, 26.0f, C2D_Color32(0, 125, 185, 255));
-    draw_sum_text(38.0f, 27.0f, 0.75f, 0.48f, C2D_Color32(255, 255, 255, 255),
-                  "IGNITION-OFF TRIP SUMMARY (B: DISMISS)");
+    char hdr[64];
+    snprintf(hdr, sizeof(hdr), "TRIP SUMMARY: %s", g_trip_summary.active_trip_name);
+    draw_sum_text(38.0f, 27.0f, 0.75f, 0.46f, C2D_Color32(255, 255, 255, 255), hdr);
 
-    char l1[64], l2[64], l3[64], l4[64], l5[64];
+    char l1[64], l2[64], l3[64], l4[64], l5[80];
     uint32_t mins = g_trip_summary.final_duration_sec / 60;
     uint32_t secs = g_trip_summary.final_duration_sec % 60;
     snprintf(l1, sizeof(l1), "Trip: %.2f mi | Duration: %lu:%02lu",
@@ -189,12 +281,12 @@ void trip_summary_render_top(const theme_palette_t* pal) {
     draw_sum_text(40.0f, 112.0f, 0.75f, 0.40f, C2D_Color32(255, 200, 70, 255), l3);
     draw_sum_text(40.0f, 138.0f, 0.75f, 0.40f, C2D_Color32(160, 210, 255, 255), l4);
 
-    if (g_trip_summary.last_parked_pin_enabled && g_trip_summary.has_parked_pin) {
-        snprintf(l5, sizeof(l5), "Parked Pin Saved: %.5f, %.5f (/parked)",
+    if (g_trip_summary.has_parked_pin) {
+        snprintf(l5, sizeof(l5), "A: SEND GOOGLE MAPS PIN (%.4f,%.4f) | B: CLOSE",
                  g_trip_summary.parked_lat, g_trip_summary.parked_lon);
-        draw_sum_text(40.0f, 170.0f, 0.75f, 0.36f, C2D_Color32(0, 220, 255, 255), l5);
+        draw_sum_text(34.0f, 174.0f, 0.75f, 0.30f, C2D_Color32(0, 235, 190, 255), l5);
     } else {
-        draw_sum_text(40.0f, 170.0f, 0.75f, 0.36f, C2D_Color32(170, 180, 200, 255),
-                      "Safe travels! Engine telemetry parked.");
+        draw_sum_text(40.0f, 174.0f, 0.75f, 0.34f, C2D_Color32(170, 180, 200, 255),
+                      "Press B to dismiss Trip Summary.");
     }
 }

@@ -46,7 +46,8 @@ enum MediaCmdId : uint8_t {
     MEDIA_CMD_VOL_DOWN    = 5,
     MEDIA_CMD_DTC_SCAN    = 6,
     MEDIA_CMD_DTC_CLEAR   = 7,
-    MEDIA_CMD_WEATHER_CFG = 8
+    MEDIA_CMD_WEATHER_CFG   = 8,
+    MEDIA_CMD_SEND_MAPS_PIN = 9
 };
 
 HardwareSerial gpsSerial(2);
@@ -154,6 +155,15 @@ typedef struct {
     int32_t  lon_e7;
     uint16_t checksum;
 } esp32_parked_pin_t;
+
+typedef struct {
+    uint32_t magic;             // 0x56574750 ('VWGP')
+    int32_t  lat_e7;
+    int32_t  lon_e7;
+    uint8_t  trip_cat;          // 0:None, 1:Commute, 2:Errands, 3:RoadTrip, 4:Sport
+    uint8_t  push_phone;        // 1 = dispatch phone notification now
+    uint16_t checksum;
+} esp32_maps_pin_req_t;
 #pragma pack(pop)
 
 static esp32_telemetry_packet_t g_packet;
@@ -189,10 +199,15 @@ static bool     s_weather_relay_enabled = false;
 static uint32_t s_last_weather_poll_ms  = 0;
 static esp32_weather_packet_t g_wx_pkt;
 
-// #8 Last Parked Pin (persisted in NVS)
+// #8 Last Parked Pin & Phone Google Maps Push (persisted in NVS)
 static double s_parked_lat = 0.0;
 static double s_parked_lon = 0.0;
 static bool   s_has_parked_pin = false;
+static String s_phone_ntfy_topic  = "";
+static String s_phone_webhook_url = "";
+static String s_parked_trip_name  = "Drive";
+static volatile bool s_maps_push_pending = false;
+static String s_last_push_status  = "Idle";
 
 // Streaming Upload Proxy State
 static WiFiClient s_upload_client;
@@ -316,6 +331,9 @@ static void loadPreferences() {
     s_has_parked_pin        = prefs.getBool("pk_ok", false);
     s_parked_lat            = prefs.getDouble("pk_lat", 0.0);
     s_parked_lon            = prefs.getDouble("pk_lon", 0.0);
+    s_phone_ntfy_topic      = prefs.getString("pk_ntfy", "");
+    s_phone_webhook_url     = prefs.getString("pk_hook", "");
+    s_parked_trip_name      = prefs.getString("pk_trip", "Drive");
     prefs.end();
 }
 
@@ -348,7 +366,63 @@ static void saveParkedPinPreferences() {
     prefs.putBool("pk_ok", s_has_parked_pin);
     prefs.putDouble("pk_lat", s_parked_lat);
     prefs.putDouble("pk_lon", s_parked_lon);
+    prefs.putString("pk_ntfy", s_phone_ntfy_topic);
+    prefs.putString("pk_hook", s_phone_webhook_url);
+    prefs.putString("pk_trip", s_parked_trip_name);
     prefs.end();
+}
+
+static const char* tripCategoryName(uint8_t cat) {
+    switch (cat) {
+        case 1: return "Commute";
+        case 2: return "Errands";
+        case 3: return "Road Trip";
+        case 4: return "Sport / Fun";
+        default: return "Drive";
+    }
+}
+
+static void pushMapsPinToPhone() {
+    if (!s_has_parked_pin) {
+        s_last_push_status = "No GPS pin saved yet";
+        return;
+    }
+    String coords = String(s_parked_lat, 6) + "," + String(s_parked_lon, 6);
+    String mapsUrl = "https://maps.google.com/?q=" + coords;
+    if (WiFi.status() != WL_CONNECTED) {
+        s_last_push_status = "Saved to /parked (Offline - scan QR)";
+        return;
+    }
+
+    int code = 0;
+    if (s_phone_ntfy_topic.length() > 0) {
+        HTTPClient http;
+        http.begin("https://ntfy.sh/" + s_phone_ntfy_topic);
+        http.addHeader("Title", "VW Jetta Trip Ended (" + s_parked_trip_name + ")");
+        http.addHeader("Click", mapsUrl);
+        http.addHeader("Actions", "view, Open Google Maps, " + mapsUrl);
+        String body = "Trip: " + s_parked_trip_name + "\nCoords: " + coords + "\n" + mapsUrl;
+        code = http.POST(body);
+        http.end();
+    }
+    if (s_phone_webhook_url.length() > 0) {
+        HTTPClient http;
+        http.begin(s_phone_webhook_url);
+        http.addHeader("Content-Type", "application/json");
+        String json = "{\"trip\":\"" + s_parked_trip_name + "\",\"lat\":" + String(s_parked_lat, 6) +
+                      ",\"lon\":" + String(s_parked_lon, 6) + ",\"google_maps\":\"" + mapsUrl + "\"}";
+        int wcode = http.POST(json);
+        if (code == 0) code = wcode;
+        http.end();
+    }
+
+    if (s_phone_ntfy_topic.length() == 0 && s_phone_webhook_url.length() == 0) {
+        s_last_push_status = "Set ntfy topic in /parked";
+    } else if (code >= 200 && code < 300) {
+        s_last_push_status = "Sent to phone (HTTP " + String(code) + ")";
+    } else {
+        s_last_push_status = "Push failed (HTTP " + String(code) + ")";
+    }
 }
 
 // =========================================================================
@@ -656,18 +730,46 @@ static void handleParkedPage() {
     String html = "<!DOCTYPE html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'>"
                   "<title>Last Parked Location</title>"
                   "<style>body{font-family:sans-serif;background:#0d1320;color:#eef;padding:18px;max-width:600px;margin:auto}"
-                  "a.btn{display:block;padding:14px;margin:10px 0;background:#0a9955;color:#fff;text-decoration:none;border-radius:8px;font-weight:bold;text-align:center}</style></head><body>"
+                  "a.btn,button{display:block;width:100%;padding:12px;margin:8px 0;background:#0a9955;color:#fff;text-decoration:none;border:none;border-radius:8px;font-weight:bold;text-align:center;cursor:pointer}"
+                  "input{width:100%;padding:9px;margin:5px 0 10px;border-radius:6px;border:1px solid #345;background:#161f33;color:#fff;box-sizing:border-box}"
+                  ".card{background:#161f33;padding:14px;border-radius:10px;margin:12px 0;border:1px solid #2b3a58}</style></head><body>"
                   "<h2>VW Jetta — Last Parked GPS Pin</h2>";
     if (s_has_parked_pin) {
         String coords = String(s_parked_lat, 6) + "," + String(s_parked_lon, 6);
-        html += "<p>Saved coordinates: <b>" + coords + "</b></p>"
+        html += "<div class='card'><p>Last Trip: <b>" + s_parked_trip_name + "</b><br>"
+                "Saved coordinates: <b>" + coords + "</b><br>"
+                "Phone Push Status: <b>" + s_last_push_status + "</b></p>"
                 "<a class='btn' href='https://maps.google.com/?q=" + coords + "'>Open in Google Maps</a>"
-                "<a class='btn' href='https://maps.apple.com/?ll=" + coords + "&q=VW+Jetta'>Open in Apple Maps</a>";
+                "<a class='btn' style='background:#1570c5' href='https://maps.apple.com/?ll=" + coords + "&q=VW+Jetta'>Open in Apple Maps</a>"
+                "<form method='POST' action='/parked/test'><button type='submit' style='background:#c47b14'>Push Pin to Phone Now</button></form></div>";
     } else {
-        html += "<p>No parked pin recorded yet. Enable <b>Parked Pin</b> on the 3DS (OFF by default) and turn off the ignition with GPS lock.</p>";
+        html += "<div class='card'><p>No parked pin recorded yet. Turn off ignition with GPS fix or tap Send Maps Pin on the console.</p></div>";
     }
-    html += "<p><a href='/' style='color:#6cf'>Back to Portal</a></p></body></html>";
+    html += "<div class='card'><h3>Phone Push Config (ntfy.sh / Webhook)</h3>"
+            "<p style='font-size:13px;color:#9bb'>Install free <b>ntfy</b> app on iOS/Android & subscribe to a unique topic name. "
+            "Requires phone hotspot Wi-Fi connected on ESP32 STA.</p>"
+            "<form method='POST' action='/parked/pushcfg'>"
+            "ntfy.sh Topic:<input name='ntfy' value='" + s_phone_ntfy_topic + "' placeholder='e.g. my_vw_jetta_pin_77'>"
+            "Optional Webhook URL:<input name='hook' value='" + s_phone_webhook_url + "' placeholder='https://...'>"
+            "<button type='submit' style='background:#2563eb'>Save Push Settings</button></form></div>"
+            "<p><a href='/' style='color:#6cf'>Back to Portal</a></p></body></html>";
     webServer.send(200, "text/html", html);
+}
+
+static void handleParkedPushCfgPage() {
+    if (webServer.hasArg("ntfy")) s_phone_ntfy_topic = webServer.arg("ntfy");
+    if (webServer.hasArg("hook")) s_phone_webhook_url = webServer.arg("hook");
+    s_phone_ntfy_topic.trim();
+    s_phone_webhook_url.trim();
+    saveParkedPinPreferences();
+    webServer.sendHeader("Location", "/parked");
+    webServer.send(303, "text/plain", "");
+}
+
+static void handleParkedTestPage() {
+    pushMapsPinToPhone();
+    webServer.sendHeader("Location", "/parked");
+    webServer.send(303, "text/plain", "");
 }
 
 // Helper to proxy a simple HTTP request to 3DS TCP :8081
@@ -984,6 +1086,8 @@ static void mediaRelayTask(void* param) {
     webServer.on("/music", HTTP_GET, handleMusicPage);
     webServer.on("/files", HTTP_GET, handleFilesPage);
     webServer.on("/parked", HTTP_GET, handleParkedPage);
+    webServer.on("/parked/pushcfg", HTTP_POST, handleParkedPushCfgPage);
+    webServer.on("/parked/test", HTTP_POST, handleParkedTestPage);
     webServer.on("/api/files/list", HTTP_GET, handleApiFilesList);
     webServer.on("/api/files/delete", HTTP_POST, handleApiFilesDelete);
     webServer.on("/api/files/download", HTTP_GET, handleApiFilesDownload);
@@ -1018,8 +1122,10 @@ static void mediaRelayTask(void* param) {
                         udpMedia.write((const uint8_t*)&s_dtc_pkt, sizeof(s_dtc_pkt));
                         udpMedia.endPacket();
                     } else if (cmdPkt.cmd == MEDIA_CMD_DTC_CLEAR) {
-                        // Safety Guard: Only allow Mode 04 clear when engine is OFF (rpm < 200 -> <50 RPM)
-                        if (g_packet.rpm < 200) s_dtc_clear_pending = true;
+                        // On-The-Go Mode 04 clear (2-step confirmed on handheld)
+                        s_dtc_clear_pending = true;
+                    } else if (cmdPkt.cmd == MEDIA_CMD_SEND_MAPS_PIN) {
+                        if (s_has_parked_pin) s_maps_push_pending = true;
                     } else if (cmdPkt.cmd == MEDIA_CMD_WEATHER_CFG) {
                         s_weather_relay_enabled = (cmdPkt.param != 0);
                         saveWeatherPreference();
@@ -1040,6 +1146,24 @@ static void mediaRelayTask(void* param) {
                     saveParkedPinPreferences();
                 }
             }
+        } else if (pktLen == (int)sizeof(esp32_maps_pin_req_t)) {
+            esp32_maps_pin_req_t gp;
+            if (udpMedia.read((uint8_t*)&gp, sizeof(gp)) == (int)sizeof(gp)) {
+                if (gp.magic == 0x56574750 &&
+                    gp.checksum == computeChecksum((const uint8_t*)&gp, sizeof(gp) - 2)) {
+                    s_parked_lat = (double)gp.lat_e7 / 10000000.0;
+                    s_parked_lon = (double)gp.lon_e7 / 10000000.0;
+                    s_has_parked_pin = true;
+                    s_parked_trip_name = tripCategoryName(gp.trip_cat);
+                    saveParkedPinPreferences();
+                    if (gp.push_phone) s_maps_push_pending = true;
+                }
+            }
+        }
+
+        if (s_maps_push_pending) {
+            s_maps_push_pending = false;
+            pushMapsPinToPhone();
         }
 
         uint32_t now = millis();
@@ -1101,7 +1225,9 @@ void loop() {
     }
     if (s_dtc_clear_pending) {
         s_dtc_clear_pending = false;
-        if (g_packet.rpm < 200) sendObdRequest(0x04);
+        sendObdRequest(0x04);
+        g_packet.dtc_count = 0;
+        g_packet.flags &= ~0x01;
     }
 
     twai_message_t rx_msg;

@@ -96,14 +96,11 @@ void dtc_scanner_cleanup(void) {
 }
 
 void dtc_scanner_update(float current_rpm) {
+    (void)current_rpm;
     u64 now = osGetTime();
-    if (g_dtc_scanner.clear_armed && (now > g_dtc_scanner.clear_armed_until_ms || current_rpm >= 50.0f)) {
+    if (g_dtc_scanner.clear_armed && now > g_dtc_scanner.clear_armed_until_ms) {
         g_dtc_scanner.clear_armed = false;
-        if (current_rpm >= 50.0f) {
-            strncpy(g_dtc_scanner.status_str, "Clear Disarmed (Engine Running)", sizeof(g_dtc_scanner.status_str) - 1);
-        } else {
-            strncpy(g_dtc_scanner.status_str, "Clear Timed Out (Safe)", sizeof(g_dtc_scanner.status_str) - 1);
-        }
+        strncpy(g_dtc_scanner.status_str, "Clear Timed Out (Safe)", sizeof(g_dtc_scanner.status_str) - 1);
     }
     if (g_dtc_scanner.scan_in_progress && (now - g_dtc_scanner.last_scan_ms) > 4000) {
         g_dtc_scanner.scan_in_progress = false;
@@ -120,28 +117,27 @@ void dtc_scanner_request_scan(void) {
 }
 
 bool dtc_scanner_arm_clear(float current_rpm) {
-    // STRICT SAFETY GUARD: Refuse Mode 04 clear unless engine is OFF (RPM == 0)
-    if (current_rpm >= 50.0f) {
-        g_dtc_scanner.clear_armed = false;
-        strncpy(g_dtc_scanner.status_str, "BLOCKED: Turn Engine OFF (RPM=0)", sizeof(g_dtc_scanner.status_str) - 1);
-        return false;
-    }
+    // On-The-Go Mode 04 clear: 2-step confirmation (no RPM=0 lockout)
     g_dtc_scanner.clear_armed = true;
     g_dtc_scanner.clear_armed_until_ms = osGetTime() + 6000;
-    strncpy(g_dtc_scanner.status_str, "CONFIRM CLEAR: Press X + Y (6s)", sizeof(g_dtc_scanner.status_str) - 1);
+    strncpy(g_dtc_scanner.status_str,
+            (current_rpm >= 50.0f) ? "ON-THE-GO CLEAR: Press X+Y (6s)" : "CONFIRM CLEAR: Press X+Y (6s)",
+            sizeof(g_dtc_scanner.status_str) - 1);
     return true;
 }
 
 bool dtc_scanner_confirm_clear(float current_rpm) {
-    if (!g_dtc_scanner.clear_armed || current_rpm >= 50.0f) {
+    if (!g_dtc_scanner.clear_armed) {
         g_dtc_scanner.clear_armed = false;
         return false;
     }
     g_dtc_scanner.clear_armed = false;
     g_dtc_scanner.code_count = 0;
     g_dtc_scanner.selected_idx = 0;
-    media_bridge_send_raw_cmd(MEDIA_CMD_DTC_CLEAR, 0);
-    strncpy(g_dtc_scanner.status_str, "Mode 04 Clear Sent (0 DTCs)", sizeof(g_dtc_scanner.status_str) - 1);
+    media_bridge_send_raw_cmd(MEDIA_CMD_DTC_CLEAR, (current_rpm >= 50.0f) ? 1 : 0);
+    strncpy(g_dtc_scanner.status_str,
+            (current_rpm >= 50.0f) ? "Mode 04 Clear Sent (On-The-Go)" : "Mode 04 Clear Sent (0 DTCs)",
+            sizeof(g_dtc_scanner.status_str) - 1);
     return true;
 }
 

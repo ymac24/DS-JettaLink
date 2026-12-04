@@ -148,6 +148,7 @@ typedef struct {
     bool                 stealth_auto_prompt_enabled; // #4 Time/Sunset/Headlight Prompt (Default OFF)
     bool                 trip_summary_enabled;        // #8 Ignition-OFF Trip Summary (Default OFF)
     bool                 last_parked_pin_enabled;     // #8 Auto Last Parked GPS Pin (Default OFF)
+    bool                 startup_trip_prompt_enabled; // V3.15 Startup Trip Selector Prompt (Default OFF)
     bool                 live_weather_enabled;        // #11 Open-Meteo Weather Fusion (Default OFF)
     bool                 tactile_clicks_enabled;      // #12 FL Tactile Button Clicks (Default OFF)
     bool                 touch_lock_enabled;          // #12 Touch Lock (Default OFF)

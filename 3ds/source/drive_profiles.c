@@ -5,7 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#define PROFILES_CONFIG_PATH "sdmc:/3ds/jetta_telemetry_pro_v3_1/profiles.cfg"
+#define PROFILES_CONFIG_PATH "sdmc:/3ds/jetta_telemetry_pro_v3_15/profiles.cfg"
 
 drive_profiles_state_t g_drive_profiles;
 

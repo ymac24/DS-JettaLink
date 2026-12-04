@@ -19,7 +19,7 @@
 #include <netinet/in.h>
 #include <arpa/inet.h>
 
-#define V31_CFG_DIR "sdmc:/3ds/jetta_telemetry_pro_v3_1"
+#define V31_CFG_DIR "sdmc:/3ds/jetta_telemetry_pro_v3_15"
 
 #pragma pack(push, 1)
 typedef struct {
@@ -62,13 +62,23 @@ typedef struct {
     uint16_t checksum;
 } esp32_weather_packet_t;
 
-// Pro V3.1 Last Parked Pin Packet (3DS -> ESP32 on UDP :35557)
+// Last Parked Pin Packet (3DS -> ESP32 on UDP :35557)
 typedef struct {
     uint32_t magic;             // 0x5657504B ('VWPK')
     int32_t  lat_e7;
     int32_t  lon_e7;
     uint16_t checksum;
 } esp32_parked_pin_t;
+
+// V3.15 On-Request Google Maps Phone Push Packet (3DS -> ESP32 on UDP :35557)
+typedef struct {
+    uint32_t magic;             // 0x56574750 ('VWGP')
+    int32_t  lat_e7;
+    int32_t  lon_e7;
+    uint8_t  trip_cat;
+    uint8_t  push_phone;
+    uint16_t checksum;
+} esp32_maps_pin_req_t;
 #pragma pack(pop)
 
 media_bridge_state_t g_media_bridge;
@@ -452,6 +462,33 @@ bool media_bridge_send_parked_pin(float lat, float lon) {
     return (sent == (ssize_t)sizeof(pkt));
 }
 
+bool media_bridge_send_maps_pin(float lat, float lon, uint8_t trip_cat, bool push_phone) {
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (fd < 0) return false;
+
+    esp32_maps_pin_req_t pkt;
+    memset(&pkt, 0, sizeof(pkt));
+    pkt.magic      = 0x56574750; // 'VWGP'
+    pkt.lat_e7     = (int32_t)(lat * 10000000.0f);
+    pkt.lon_e7     = (int32_t)(lon * 10000000.0f);
+    pkt.trip_cat   = trip_cat;
+    pkt.push_phone = push_phone ? 1 : 0;
+    pkt.checksum   = media_checksum((const uint8_t*)&pkt, sizeof(pkt) - 2);
+
+    layout_config_t* cfg = layout_get_current();
+    const char* ip_str = (cfg && cfg->target_ip[0] != '\0') ? cfg->target_ip : "192.168.4.1";
+
+    struct sockaddr_in dst;
+    memset(&dst, 0, sizeof(dst));
+    dst.sin_family = AF_INET;
+    dst.sin_port = htons(MEDIA_UDP_CMD_PORT);
+    inet_aton(ip_str, &dst.sin_addr);
+
+    ssize_t sent = sendto(fd, &pkt, sizeof(pkt), 0, (struct sockaddr*)&dst, sizeof(dst));
+    close(fd);
+    return (sent == (ssize_t)sizeof(pkt));
+}
+
 static void poll_spotify_udp_locked(u64 now_ms) {
     if (!g_media_bridge.spotify_remote_enabled || s_udp_meta_fd < 0) return;
 
@@ -520,7 +557,7 @@ static void poll_aux_udp_locked(void) {
     }
 }
 
-// #10 Unified Wireless SD Manager (Path-Jailed to sdmc:/music & sdmc:/3ds/jetta_telemetry_pro_v3_1)
+// #10 Unified Wireless SD Manager (Path-Jailed to sdmc:/music & sdmc:/3ds/jetta_telemetry_pro_v3_15)
 static bool handle_quick_file_mgmt_locked(const char* hdr, bool* out_music_changed) {
     char dir_arg[16], name_arg[96], clean[64];
     extract_query_param(hdr, "dir", dir_arg, sizeof(dir_arg));

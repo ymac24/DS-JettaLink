@@ -8,7 +8,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#define POWER_CONFIG_PATH "sdmc:/3ds/jetta_telemetry_pro_v3_1/power_saver.cfg"
+#define POWER_CONFIG_PATH "sdmc:/3ds/jetta_telemetry_pro_v3_15/power_saver.cfg"
 
 power_manager_state_t g_power;
 

@@ -2,7 +2,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#define TRIP_LOG_PATH "sdmc:/3ds/jetta_telemetry_pro_v3_1/trip_blackbox.csv"
+#define TRIP_LOG_PATH "sdmc:/3ds/jetta_telemetry_pro_v3_15/trip_blackbox.csv"
 
 trip_logger_state_t g_trip_logger;
 

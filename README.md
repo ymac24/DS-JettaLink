@@ -1,12 +1,24 @@
-# Volkswagen Jetta SE (2.5L 07K / Aisin 09G) — 3DS Telemetry Pro V3.1 (QoL, Diagnostics & Connected Edition)
+# Volkswagen Jetta SE (2.5L 07K / Aisin 09G) — 3DS Telemetry Pro V3.15 (Maps Push, Startup Trips & On-The-Go DTC Edition)
 
-A complete, heavily optimized in-car live telemetry, diagnostics, navigation, connected media, wireless SD management, live weather road-freeze fusion, RGB hinge alert LED, auto-reverse steering assist, VW 07K/09G DTC scanner, renameable drive profiles, stealth night mode, and persistent Power Saver suite running on **Nintendo Old 3DS / 2DS** and **New 3DS / New 2DS XL**, communicating over 50Hz binary UDP with the **ESP32 `WIFI_AP_STA` Dual-Mode CAN + GPS + Media Bridge**.
+A complete, heavily optimized in-car live telemetry, diagnostics, navigation, connected media, wireless SD management, live weather road-freeze fusion, RGB hinge alert LED, auto-reverse steering assist, on-the-go VW 07K/09G DTC scanner, opt-in startup trip selector, Google Maps phone pin push, stealth night mode, and persistent Power Saver suite running on **Nintendo Old 3DS / 2DS** and **New 3DS / New 2DS XL**, communicating over 50Hz binary UDP with the **ESP32 `WIFI_AP_STA` Dual-Mode CAN + GPS + Media Bridge**.
 
 ---
 
-## ✨ What's New in Pro V3.1 (QoL & Diagnostics Edition)
+## ✨ What's New in Pro V3.15
 
-> **User-First Defaults & Full Persistence:** **Auto-Reverse Steering Trajectory HUD (`#3`)** starts **ON by default** (persistent), while every other V3.1 and V3.0 opt-in module starts **strictly OFF by default** with 100% persistence across reboots (`sdmc:/3ds/jetta_telemetry_pro_v3_1/layout.cfg`, `profiles.cfg`, `last_parked.cfg`) and `VW31:` QR export/import.
+1. **On-Request Google Maps GPS Pin Push to Phone (`trip_summary.c`, `media_bridge.c`, `ESP32 /parked`):**
+   - After ending a drive (or anytime from **`SAFE`** -> **`Send Maps Pin`** or pressing **`A`** on the Ignition-OFF Trip Summary overlay), sends your parked GPS coordinates to the ESP32 (`'VWGP'`) **and** generates an offline scannable Google Maps QR code (`https://maps.google.com/?q=lat,lon`) right on the 3DS.
+   - Configure your free **`ntfy.sh` topic** (or custom Webhook URL) once at **`http://192.168.4.1/parked`** (saved permanently in ESP32 NVS) to receive a clickable **"Open in Google Maps"** push notification on iOS/Android whenever ESP32 has hotspot internet; offline fallback remains available on `/parked` and as an instant 3DS QR code.
+2. **Opt-In Startup Trip Selector Prompt on Car Fire-Up (`startup_trip_prompt_enabled`, strictly OFF by default):**
+   - Enable **`TripPrm:ON`** in **`SAFE`** (`TAB_SAFETY_COACH`, persisted to `layout.cfg` & QR bit 25 `VW315:`). Whenever you start the engine (`RPM >= 500`), a clean trip card modal lets you pick **1. Commute**, **2. Errands**, **3. Road Trip**, **4. Sport / Fun**, or **Skip (B)** — resetting trip fuel/MPG stats and tagging your Ignition-OFF summary & Google Maps phone push. You can also trigger **`Pick Trip`** manually anytime.
+3. **On-The-Go OBD-II Mode 04 DTC Reset (`dtc_scanner.c`, `ESP32 loop()`):**
+   - Removed the `RPM == 0` engine-off hard lockout so you can clear check-engine / transmission fault codes **while driving** from **`SVC` (`TAB_SERVICE`)** using the 6-second 2-step accidental-tap protection (`CLEAR DTCs` -> `PRESS X+Y`).
+
+---
+
+## ✨ Core Features Carried Forward from Pro V3.1
+
+> **User-First Defaults & Full Persistence:** **Auto-Reverse Steering Trajectory HUD (`#3`)** starts **ON by default** (persistent), while every other V3.15 / V3.1 / V3.0 opt-in module starts **strictly OFF by default** with 100% persistence across reboots (`sdmc:/3ds/jetta_telemetry_pro_v3_15/layout.cfg`, `profiles.cfg`, `last_parked.cfg`) and `VW315:` QR export/import (backward compatible with `VW31:`, `VW30:`, `VW25:`, `VW24:`).
 
 1. **RGB Hinge Notification LED (`led_alerts.h/.c`, `TAB_POWER`):**
    - Master toggle **OFF by default**, with independent persistent toggles for **Safety/Camera/Black Ice Alerts**, **Navigation Turn Cues**, **Upload/Spotify/Battery Status Pulses**, and **07K Shift Light (strictly OFF by default)**. Uses MCU register `0x2D` (`mcuHwcInit`) at 10 Hz (<0.05% CPU).
@@ -18,11 +30,11 @@ A complete, heavily optimized in-car live telemetry, diagnostics, navigation, co
 4. **3-Slot Renameable Quick Drive Profiles (`drive_profiles.h/.c`, `TAB_STYLES`):**
    - Save and recall 3 full dashboard/theme/synth/3D/stealth/power-saver presets (`Daily`, `Night Hwy`, `Sport`) stored in `profiles.cfg`. Tap **`Rename Prof`** to rename any slot right on the 3DS via the native **`SwkbdState` keyboard**, or cycle profiles via a mapped physical button (`ACTION_CYCLE_DRIVE_PROFILE`).
 5. **Live OBD-II DTC Fault Scanner + 2013 VW 2.5L 07K / 09G Dictionary (`dtc_scanner.h/.c`, `TAB_SERVICE`):**
-   - Zero passive CAN spam — sends SAE J1979 Mode `03` only on tap, decodes active ECM/TCM codes against a built-in **42+ VW 2.5L 07K / Aisin 09G offline dictionary** (`P0411`, `P0106`, `P2187`, `P0300–P0305`, `P0456`, `P0715`, `P0741`, etc.), and guards Mode `04` Clear behind a strict **`RPM == 0` engine-OFF check + `X + Y` 2-step confirmation**.
+   - Zero passive CAN spam — sends SAE J1979 Mode `03` only on tap, decodes active ECM/TCM codes against a built-in **42+ VW 2.5L 07K / Aisin 09G offline dictionary** (`P0411`, `P0106`, `P2187`, `P0300–P0305`, `P0456`, `P0715`, `P0741`, etc.), and supports **On-The-Go Mode `04` Clear** behind 6s **`CLEAR DTCs` -> `X + Y` 2-step confirmation**.
 6. **Ignition-OFF Trip Summary Card & Auto "Last Parked" Pin (`trip_summary.h/.c`, `ESP32 /parked`):**
-   - Both **OFF by default** (persistent). On confirmed engine shutoff, shows a 15-second Trip Summary Overlay (distance, duration, avg MPG, fuel cost, peak ECT/ATF/oil/brake temps, min battery voltage) and/or saves your final GPS coordinates to `last_parked.cfg` + **`http://jetta3ds.local/parked`** with 1-tap **Google Maps** & **Apple Maps** links.
+   - Both **OFF by default** (persistent). On confirmed engine shutoff, shows a 15-second Trip Summary Overlay (distance, duration, avg MPG, fuel cost, peak ECT/ATF/oil/brake temps, min battery voltage) with `A: Send Google Maps Pin` and saves/syncs coordinates to `last_parked.cfg` + **`http://jetta3ds.local/parked`**.
 7. **Unified Wireless SD File & `cameras.csv` Manager (`ESP32 /files` + `media_bridge.c`):**
-   - Strictly gated behind Option 1 (`SD Drop: ON :8081`, OFF by default) and path-jailed to `sdmc:/music/` and `sdmc:/3ds/jetta_telemetry_pro_v3_1/`. List, download, delete tracks, or upload updated `cameras.csv` / `layout.cfg` / `profiles.cfg` wirelessly over Home Wi-Fi.
+   - Strictly gated behind Option 1 (`SD Drop: ON :8081`, OFF by default) and path-jailed to `sdmc:/music/` and `sdmc:/3ds/jetta_telemetry_pro_v3_15/`. List, download, delete tracks, or upload updated `cameras.csv` / `layout.cfg` / `profiles.cfg` wirelessly over Home Wi-Fi.
 8. **Live Weather & Road-Freeze Fusion (`ESP32` Open-Meteo + `env_grade_advisor.c`, `TAB_SAFETY_COACH`):**
    - **OFF by default** on both 3DS and ESP32. Polls free keyless Open-Meteo every 15 minutes over STA internet and fuses real precipitation & freezing-rain WMO codes directly into the Black Ice Warning engine.
 9. **Eyes-Free Front-Left Tactile Button Clicks & Touch Lock (`sound_synth.c`, `controls_manager.c`, `TAB_CONTROLS`):**
@@ -72,7 +84,7 @@ A complete, heavily optimized in-car live telemetry, diagnostics, navigation, co
 - **Sensor, GPS & RTC Overhead Reduction:** Added a `0.01 deg` (~3,640 ft) lat/lon bounding-box pre-filter and cached bearing in `safety_monitor.c`; cached solar elevation for 5000 ms in `day_night_adapter.c`; throttled `localtime()` RTC polling to 1 Hz in `main.c`; gated inactive background updates out of the loop; physically disabled 3DS Accelerometer/Gyroscope clocks via `HIDUSER_DisableGyroscope`/`HIDUSER_DisableAccelerometer` whenever Dead-Reckoning is OFF; and skipped unchanged bottom-screen GPU transfers when idle under 30Hz throttling (`power_should_render_bottom`).
 
 ### 0c. Persistent Power Saver Menu, FPS/UPS Limiter, Auto-Dim, Parked Sleep & 1/4 Battery Prompt
-- Dedicated **`PWR` (`TAB_POWER`)** tab saved persistently to `sdmc:/3ds/jetta_telemetry_pro_v3_1/power_saver.cfg`:
+- Dedicated **`PWR` (`TAB_POWER`)** tab saved persistently to `sdmc:/3ds/jetta_telemetry_pro_v3_15/power_saver.cfg`:
   - **Single-Button Master Toggle + Reversible Snapshot (`power_snapshot_t`):** Tapping `POWER SAVER` ON saves a complete persistent snapshot of your active settings to SD and suspends background features while keeping user-facing **Navigation, Turn Callouts, Speed Limit, Camera Radar, and Front-Left Alerts ON**. Tapping OFF restores every original setting—even across console reboots.
   - **Frame Rate / Update Rate Limiter (`power_cycle_fps_limit`):** Cycle between **`Unlimited`**, **`50 FPS/UPS`**, **`25 FPS/UPS`**, **`10 FPS/UPS`**, and **`5 FPS/UPS`** inside Power Saver (`gspWaitForVBlank()` sleep pacing with instant wake on button/touch input).
   - **8 Customizable Power Policies:** Toggle `BG Diags OFF`, `3D & Mii OFF`, `Eng Synth OFF`, `3DS IMU OFF`, `Dim Btm LCD` (dims bottom backlight via `GSPLCD_SetBrightnessRaw` after 8s idle, restores on touch/exit), `Parked 5FPS` (drops to **5 FPS** after 45s at `RPM < 50` and `Speed < 1 MPH`, wakes immediately on engine start/motion/touch), `Btm 30Hz Idle`, and `1/4 Batt Prompt`.
@@ -157,8 +169,8 @@ All instructions and callouts are engineered for maximum legibility and accessib
 
 ### 4. Comprehensive QR Code Architecture (100% Feature Serialization)
 The `TAB_SHARE_QR` tab provides bidirectional QR code sharing encoding **EVERY** feature in the application:
-- **`VW31:` Unified Payload Protocol:**
-  - Encodes **25 structured fields** containing all system features, hardware profile, power saver, V3.0 connected media, and V3.1 QoL preferences (backward compatible with `VW30:`, `VW25:`, `VW24:`, and legacy `VW23:` strings):
+- **`VW315:` Unified Payload Protocol:**
+  - Encodes **25 structured fields** containing all system features, hardware profile, power saver, V3.0 connected media, V3.1 QoL, and V3.15 **Startup Trip Prompt (`bit 25`)** preferences (backward compatible with `VW31:`, `VW30:`, `VW25:`, `VW24:`, and legacy `VW23:` strings):
     - **Layout & Appearance:** Current style (0–13), theme (0–9), units (Imperial/Metric), connection mode.
     - **6 Continuous Scale Factors:** Dial gauge scale, card tile scale, text scale, 3D Jetta chassis scale, race shift LED scale, satellite map zoom/scale.
     - **32-Bit Feature Mask + Extended Headroom Mask (`ext_flags`):** Camera radar, tire monitor, hypermiling guy, sound synthesizer master, all 9 individual synth layers (BOV, pops, shift fart, supercharger, wastegate flutter, dogbox whine, anti-lag, tire squeal, touge chime), Waze speed limit, 09G shift flare analyzer, 07K carbon check, 5-cyl octane adaptation, cold fluid protection, brake thermal model, smart SD ducking, corner advisory, voice prompts master, turn speed advisory switch, accessibility high contrast, **Black Ice warning (`black_ice_en`)**, **Grade/Gear advisor (`grade_advisor_en`)**, **Stereoscopic 3D depth layering (`stereo_3d_depth`)**, **Gravel GUI (`gravel_gui`)**, **Front-Left-only driver alerts (`driver_fl_only`)**, **Sensor-Fused Dead-Reckoning (`dead_reck`)**, **Battery/Alternator Monitor (`batt_mon`)**, **True 3D Map Camera (`map_3d_cam`)**, plus extended flags (`auto_zoom`, `auto_day_night`, `config_sync_persist`, and `config_sync_en` when persisted).
@@ -166,8 +178,8 @@ The `TAB_SHARE_QR` tab provides bidirectional QR code sharing encoding **EVERY**
     - **Acoustic & Diagnostic Configuration:** Sound synth tone mode profile, master synth volume, speed limit source mode (Auto/Manual) and manual limit value, and navigation verbosity level (0–4).
     - **Gauge Slot PID Matrix, Split Panes & Auto Day/Night Themes:** Full 32-bit packing of all 8 customizable gauge slot OBD-II PIDs, Left/Right Split-Pane module selections (`split_left_pane`, `split_right_pane`), plus user-selectable Day and Night auto-themes (`auto_day_theme`, `auto_night_theme`).
 - **Instant Live Synchronization:**
-  - Upon scanning with the 3DS camera or importing from SD card (`sdmc:/3ds/jetta_telemetry_pro_v3_1/import_qr.txt`), `layout_apply_to_subsystems()` instantly updates all live engine, transmission, audio, and visual subsystems without requiring an application restart.
-  - Automatically saves the imported configuration to `sdmc:/3ds/jetta_telemetry_pro_v3_1/layout.cfg`.
+  - Upon scanning with the 3DS camera or importing from SD card (`sdmc:/3ds/jetta_telemetry_pro_v3_15/import_qr.txt`), `layout_apply_to_subsystems()` instantly updates all live engine, transmission, audio, and visual subsystems without requiring an application restart.
+  - Automatically saves the imported configuration to `sdmc:/3ds/jetta_telemetry_pro_v3_15/layout.cfg`.
 - **Dynamic Display Scaling:**
   - Automatically sizes and centers the QR code on the 320x240 bottom screen with proper quiet zone padding.
   - One-tap anywhere on the screen cleanly dismisses the QR code display or scanner.
@@ -195,7 +207,7 @@ The `TAB_SHARE_QR` tab provides bidirectional QR code sharing encoding **EVERY**
 - **D.2 `'Gravel GUI'` Mode Option (`Default: OFF`):**
   - Opt-in bottom-screen mode transforming complex tab grids into 4 oversized **150×92 px** tactile quadrants with a giant `< PAGE | GRAVEL EXIT | PAGE >` header bar for effortless operation on rough gravel roads.
 - **D.3 Per-Page Editable Physical Controls & Cross-Subsystem Actions (`TAB_CONTROLS` + `controls.cfg`):**
-  - Lets users inspect and rebind any of 18 physical New 3DS buttons per bottom-screen tab, with `CAPTURE` key binding and 28 cross-subsystem actions (e.g., pressing `A` toggles SD Jukebox Play/Pause even while staying on `TAB_NAVIGATION`). Protects the `START + SELECT` exit chord and persists bindings to `sdmc:/3ds/jetta_telemetry_pro_v3_1/controls.cfg`.
+  - Lets users inspect and rebind any of 18 physical New 3DS buttons per bottom-screen tab, with `CAPTURE` key binding and 28 cross-subsystem actions (e.g., pressing `A` toggles SD Jukebox Play/Pause even while staying on `TAB_NAVIGATION`). Protects the `START + SELECT` exit chord and persists bindings to `sdmc:/3ds/jetta_telemetry_pro_v3_15/controls.cfg`.
 - **D.4 Modular 200×240 / 200×240 Split-Pane HUD (`LAYOUT_NAV_SPLIT_CLUSTER`):**
   - Both Left and Right panes independently cycle across **8 modules**: `Nav Map`, `RPM/Spd Dials`, `Grade & 09G Gear`, `07K/09G Diag`, `Ice & Safety`, `Jukebox Media`, `3D Chassis`, and `G-Force Radar`.
 
@@ -231,6 +243,7 @@ The `TAB_SHARE_QR` tab provides bidirectional QR code sharing encoding **EVERY**
 - **3D Mii Co-Pilot (`TAB_MII_COPILOT`):** Places an animated wireframe co-pilot **Inside the 3D Jetta (`MII_MODE_INSIDE_CAR`)**, in the **Corner Overlay (`MII_MODE_OUTSIDE_CAR`)**, or **Off**, reacting across selectable behaviors: *G-Force Lean*, *Nav Turn Pointer*, *Redline Panic*, *Jukebox Dance*, *Eco Cheer*, *Sleepy Night Yawn*, *Door/Belt Nag*, *Greeting Wave*, *Look Around*, and *Shift Nod*.
 - **Maintenance & Service Interval Tracker (`TAB_SERVICE`, `LAYOUT_SERVICE_TRACKER`):** Persistent mileage countdown clocks stored in `service.cfg` with dated reset history in `service_history.log` covering **Engine Oil (`5,000 mi`, VW 502.00 5W-40)**, **09G ATF (`50,000 mi`)**, **5x Spark Plugs (`40,000 mi`)**, **Brake Fluid (`30,000 mi`, DOT 4)**, **Air & Cabin Filters (`20,000 mi`)**, and **Tire Rotation (`5,000 mi`)**.
 - **10 Dashboard Color Themes (`TAB_STYLES`) & 6 Graphic Scale Sliders (`TAB_SCALE`):** Switch live between *VW Indigo*, *Game Boy Retro*, *Cyber Racing*, *Gran Turismo*, *Audi Sport Rally*, *Porsche Martini*, *Initial D Tofu*, *Formula One*, *Stealth OLED Red*, and *GTI Clark Plaid*, and scale *Dials*, *Tiles*, *Fonts*, *3D Model*, *Shift Bar*, and *Map Zoom* (`0.5x`–`2.0x`).
+- **V3.15 Trip & Google Maps Phone Push (`trip_summary.c`, `ESP32 /parked`):** Opt-in **Startup Trip Prompt (`TripPrm`)** triggers on engine fire-up (`1. Commute`, `2. Errands`, `3. Road Trip`, `4. Sport / Fun`, `Skip`) resetting trip stats and tagging summaries; **Send Maps Pin** (button or `A` on Trip Summary) pushes `'VWGP'` -> **`ntfy.sh`** / Webhook clickable Google Maps notification and displays an offline scannable QR code.
 
 ### 6b. 11 Bottom-Screen Interactive Tabs (`ui.c`)
 | Tab | Code | Controls & Functions |
@@ -238,25 +251,25 @@ The `TAB_SHARE_QR` tab provides bidirectional QR code sharing encoding **EVERY**
 | **0** | `GAUG` | Cycle 14 top layouts, Metric/Imperial units, Connection mode, 8 customizable Gauge Slot PIDs, Battery/Alternator health toggle, Powertrain & Brake diagnostic switches |
 | **1** | `NAV` | Route presets, 5-level Audio Verbosity, Turn Speed Advisory, Corner Advisory, Voice Prompts, High Contrast, 3D Map Camera, Auto-Zoom, Dead-Reckoning, Grade Advisor |
 | **2** | `AUD` | Source (`AUTO`/`SPOTIFY`/`SD`), `SD Drop :8081`, `Spotify HUD`, Rescan SD, Play/Pause/Prev/Next/Vol, Sound Synth master, Tone Profile, all 9 acoustic layers, Front-Left alert & ducking switches |
-| **3** | `SAFE` | Speed Cameras, ABS Tire Monitor (**OFF** def) + Calibrate Base, Black Ice, Hypermiling Guy (**OFF** def) + Reset $, Auto-Reverse HUD (**ON** def), Live Weather (**OFF** def), Trip Summary (**OFF** def), Parked Pin (**OFF** def), Gas Price `+/-` & Wi-Fi fetch |
+| **3** | `SAFE` | Speed Cameras, ABS Tire Monitor (**OFF** def) + Calib Base, Black Ice, Hypermiling Guy (**OFF** def) + Reset $, Auto-Reverse (**ON** def), Live Weather (**OFF** def), **`TripSum` / `ParkPin` / `TripPrm` (ALL OFF def)**, Gas `$ +/-` & Wi-Fi fetch, **`Pick Trip`**, and **`Send Maps Pin`** (phone push + QR) |
 | **4** | `MII` | Cycle placement (`Inside Car` / `Corner Buddy` / `Off`) and toggle 8 reactive Co-Pilot behaviors |
-| **5** | `SVC` | View 5 service countdowns + 1-tap Reset (`service_history.log`), **Scan DTCs (Mode `03`)**, Next DTC inspector, and **`RPM == 0` + `X+Y` guarded Clear (`Mode 04`)** |
+| **5** | `SVC` | View 5 service countdowns + 1-tap Reset (`service_history.log`), **Scan DTCs (Mode `03`)**, Next DTC inspector, and **On-The-Go `CLEAR DTCs` -> `X+Y` (`Mode 04`)** |
 | **6** | `SCL` | Continuous `-` / `+` scale sliders for **Dials**, **Tiles**, **Fonts**, **3D Model**, **Shift Bar**, and **Map Zoom** |
 | **7** | `STY` | Select from **10 Color Themes**, toggle **Auto Day/Night** + Day/Night target themes, **Stealth Night Blackout**, **Stealth Auto-Prompt (`S-Pop`)**, and manage **3 Renameable Drive Profiles (`SwkbdState`)** |
 | **8** | `CTRL` | **Per-Page Physical Button Remapper** (11 pages x 18 buttons x 28 actions), Reset Defaults, **Gravel GUI** toggle, **Front-Left Tactile Clicks**, and **Touch Lock** (`Hold SELECT 1s`) |
-| **9** | `QR` | Export/Scan live **`VW31:`** Config QR Code, import `import_qr.txt`, and toggle port **`8080`** Wi-Fi Config Sync Server + persistence |
+| **9** | `QR` | Export/Scan live **`VW315:`** Config QR Code, import `import_qr.txt`, and toggle port **`8080`** Wi-Fi Config Sync Server + persistence |
 | **10** | `PWR` | Master **Power Saver** toggle, `Unlimited/50/25/10/5 FPS` cap, 8 power policies, **RGB Hinge Notification LED** (Master/Alerts/Nav/Status/Shift Light **OFF** def), **HW Profile (`O3DS`/`N3DS`)**, and **5 Hz Trip CSV Logger** |
 
 ---
 
 ### 7. Persistent User Preference Memory
-Stored on SD card at `sdmc:/3ds/jetta_telemetry_pro_v3_1/layout.cfg`, `controls.cfg`, `profiles.cfg`, `last_parked.cfg`, `service.cfg`, and `power_saver.cfg`:
+Stored on SD card at `sdmc:/3ds/jetta_telemetry_pro_v3_15/layout.cfg`, `controls.cfg`, `profiles.cfg`, `last_parked.cfg`, `service.cfg`, and `power_saver.cfg`:
 - `hw_selected` / `hw_model` (First-boot Old 3DS vs New 3DS profile selection)
 - `power_saver` / `power_saver.cfg` (Persistent Power Saver state, 8 policy flags, and full `snap_*` restore snapshot)
 - `btm_half_rate` (Bottom-screen 30Hz idle / 60Hz instant-wake throttle; Default ON for Old 3DS, OFF for New 3DS)
 - `auto_rev_hud` (**User Choice: `ON` by default** — Auto-Reverse Steering Trajectory HUD)
 - `led_master` / `led_alerts` / `led_nav` / `led_status` / `led_shift` (**Master & Shift Light strictly `OFF` by default**)
-- `stealth_night` / `stealth_prompt` / `trip_summary` / `parked_pin` / `live_weather` / `tactile_clicks` / `touch_lock` (**ALL strictly `OFF` by default**, persisted on change)
+- `stealth_night` / `stealth_prompt` / `trip_summary` / `parked_pin` / `startup_trip_prompt` / `live_weather` / `tactile_clicks` / `touch_lock` (**ALL strictly `OFF` by default**, persisted on change)
 - `music_rx_en` / `spotify_rem_en` / `media_src_mode` (**ALL strictly `OFF` by default** — Wireless `:8081` SD Drop/Files & Spotify HUD)
 - `voice_prompts` / `nav_verbosity` / `turn_speed_en` / `access_contrast` / `black_ice_en` / `grade_advisor_en`
 - `stereo_3d_depth` / `driver_fl_only` (Default: ON) / `gravel_gui` (Default: OFF)

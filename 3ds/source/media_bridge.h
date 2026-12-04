@@ -28,9 +28,10 @@ typedef enum {
     MEDIA_CMD_PREV        = 3,
     MEDIA_CMD_VOL_UP      = 4,
     MEDIA_CMD_VOL_DOWN    = 5,
-    MEDIA_CMD_DTC_SCAN    = 6, // Pro V3.1: Trigger OBD-II Mode 03 scan on ESP32
-    MEDIA_CMD_DTC_CLEAR   = 7, // Pro V3.1: Trigger OBD-II Mode 04 clear (RPM=0 guarded)
-    MEDIA_CMD_WEATHER_CFG = 8  // Pro V3.1: Sync Live Weather enable flag (param=0/1)
+    MEDIA_CMD_DTC_SCAN      = 6, // Trigger OBD-II Mode 03 scan on ESP32
+    MEDIA_CMD_DTC_CLEAR     = 7, // Trigger OBD-II Mode 04 clear (On-The-Go allowed)
+    MEDIA_CMD_WEATHER_CFG   = 8, // Sync Live Weather enable flag (param=0/1)
+    MEDIA_CMD_SEND_MAPS_PIN = 9  // Request ESP32 to push Google Maps pin to phone
 } media_cmd_t;
 
 typedef struct {
@@ -95,6 +96,7 @@ bool media_bridge_is_spotify_active(void);
 bool media_bridge_send_cmd(media_cmd_t cmd, uint8_t param);
 bool media_bridge_send_raw_cmd(media_cmd_t cmd, uint8_t param);
 bool media_bridge_send_parked_pin(float lat, float lon);
+bool media_bridge_send_maps_pin(float lat, float lon, uint8_t trip_cat, bool push_phone);
 
 #ifdef __cplusplus
 }

@@ -1,12 +1,12 @@
 #---------------------------------------------------------------------------------
-# 2013 VW Jetta SE 3DS Live Telemetry, Sat-Nav & Connected Media (Pro V3.1 QoL)
+# 2013 VW Jetta SE 3DS Live Telemetry, Sat-Nav & Connected Media (Pro V3.15 QoL)
 # Uses devkitARM, libctru, citro2d, citro3d
 #---------------------------------------------------------------------------------
 
-TARGET      := jetta_telemetry_pro_v3_1
-APP_TITLE   := VW Jetta 3DS Pro V3.1
+TARGET      := jetta_telemetry_pro_v3_15
+APP_TITLE   := VW Jetta 3DS Pro V3.15
 APP_AUTHOR  := Antigravity
-APP_DESC    := Pro V3.1 QoL, RGB LED Alerts, Auto-Reverse, DTC Scanner, Stealth & Weather for Jetta 2.5L
+APP_DESC    := Pro V3.15 QoL, Maps Phone Pin Push, Startup Trip Prompt, On-The-Go DTC Reset & Telemetry for Jetta 2.5L
 
 BUILD       := build
 SOURCES     := source
