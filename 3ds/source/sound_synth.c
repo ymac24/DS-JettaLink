@@ -6,8 +6,32 @@
 
 #define SYNTH_SAMPLE_RATE 44100
 #define SYNTH_BUFFER_SAMPLES 2048
+#define SYNTH_LUT_BITS 10
+#define SYNTH_LUT_SIZE (1 << SYNTH_LUT_BITS)
+#define SYNTH_LUT_MASK (SYNTH_LUT_SIZE - 1)
+#define SYNTH_TWO_PI   6.2831853f
+#define SYNTH_INV_TWO_PI_LUT (1024.0f / 6.2831853f)
 
 sound_synth_config_t g_synth;
+
+static float s_sin_lut[SYNTH_LUT_SIZE];
+static bool  s_sin_lut_ready = false;
+static uint32_t s_rng_state = 0x13579BDFu;
+static bool  s_alert_buf_cleared = false;
+
+static inline float fast_sin_lut(float phase) {
+    uint32_t idx = (uint32_t)(phase * SYNTH_INV_TWO_PI_LUT);
+    return s_sin_lut[idx & SYNTH_LUT_MASK];
+}
+
+static inline float fast_noise_f(void) {
+    uint32_t x = s_rng_state;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    s_rng_state = x;
+    return ((float)(x & 0xFFFFu) * (2.0f / 65535.0f)) - 1.0f;
+}
 
 static int16_t* s_synth_pcm_buffer = NULL;
 static ndspWaveBuf s_synth_wave_buf;
@@ -53,6 +77,13 @@ const char* synth_get_tone_name(synth_tone_profile_t mode) {
 
 void synth_init(void) {
     memset(&g_synth, 0, sizeof(g_synth));
+    if (!s_sin_lut_ready) {
+        for (int i = 0; i < SYNTH_LUT_SIZE; i++) {
+            s_sin_lut[i] = sinf(((float)i / (float)SYNTH_LUT_SIZE) * SYNTH_TWO_PI);
+        }
+        s_sin_lut_ready = true;
+    }
+    s_alert_buf_cleared = false;
     g_synth.enabled = true;
     g_synth.tone_mode = TONE_AUDI_GROUP_B_5CYL;
     g_synth.layer_turbo_bov = true;
@@ -222,29 +253,33 @@ void synth_update(float rpm, float throttle_pct, float map_kpa, int current_gear
         bool touge_on_fl = (chime_active && g_synth.driver_alerts_front_left_only);
 
         if (alert_playing || touge_on_fl) {
+            s_alert_buf_cleared = false;
+            float alert_f = s_nav_chime_freq;
+            float alert_env = 0.55f;
+            if (alert_playing) {
+                if (s_active_alert_type == DRIVER_ALERT_BLACK_ICE) {
+                    bool hi = ((now_ms / 120) % 2) == 1;
+                    alert_f = hi ? 1318.51f : 1046.50f;
+                } else if (s_active_alert_type == DRIVER_ALERT_CAMERA ||
+                           s_active_alert_type == DRIVER_ALERT_OVERSPEED ||
+                           s_active_alert_type == DRIVER_ALERT_BRAKE_FADE) {
+                    alert_env = (((now_ms / 80) % 2) == 0) ? 0.65f : 0.20f;
+                }
+            }
+            const float alert_inc = (alert_f * SYNTH_TWO_PI) / (float)SYNTH_SAMPLE_RATE;
+            const float chime_inc = (784.0f * SYNTH_TWO_PI) / (float)SYNTH_SAMPLE_RATE;
+
             for (int i = 0; i < SYNTH_BUFFER_SAMPLES; i++) {
                 float alert_sample = 0.0f;
                 if (alert_playing) {
-                    float f = s_nav_chime_freq;
-                    float env = 0.55f;
-                    if (s_active_alert_type == DRIVER_ALERT_BLACK_ICE) {
-                        // Pulsing crystal chime (1046.5Hz / 1318.5Hz)
-                        bool hi = ((now_ms / 120) % 2) == 1;
-                        f = hi ? 1318.51f : 1046.50f;
-                    } else if (s_active_alert_type == DRIVER_ALERT_CAMERA ||
-                               s_active_alert_type == DRIVER_ALERT_OVERSPEED ||
-                               s_active_alert_type == DRIVER_ALERT_BRAKE_FADE) {
-                        // Urgent rapid pulse
-                        env = (((now_ms / 80) % 2) == 0) ? 0.65f : 0.20f;
-                    }
-                    s_nav_chime_phase += (f * 6.2831853f) / (float)SYNTH_SAMPLE_RATE;
-                    if (s_nav_chime_phase > 6.2831853f) s_nav_chime_phase -= 6.2831853f;
-                    alert_sample += sinf(s_nav_chime_phase) * env;
+                    s_nav_chime_phase += alert_inc;
+                    if (s_nav_chime_phase > SYNTH_TWO_PI) s_nav_chime_phase -= SYNTH_TWO_PI;
+                    alert_sample += fast_sin_lut(s_nav_chime_phase) * alert_env;
                 }
                 if (touge_on_fl) {
-                    s_chime_phase += (784.0f * 6.2831853f) / (float)SYNTH_SAMPLE_RATE;
-                    if (s_chime_phase > 6.2831853f) s_chime_phase -= 6.2831853f;
-                    alert_sample += sinf(s_chime_phase) * 0.25f;
+                    s_chime_phase += chime_inc;
+                    if (s_chime_phase > SYNTH_TWO_PI) s_chime_phase -= SYNTH_TWO_PI;
+                    alert_sample += fast_sin_lut(s_chime_phase) * 0.25f;
                 }
                 if (alert_sample > 0.95f) alert_sample = 0.95f;
                 if (alert_sample < -0.95f) alert_sample = -0.95f;
@@ -253,10 +288,12 @@ void synth_update(float rpm, float throttle_pct, float map_kpa, int current_gear
                 s_alert_pcm_buffer[i * 2]     = alert_pcm; // Front Left (Driver)
                 s_alert_pcm_buffer[i * 2 + 1] = g_synth.driver_alerts_front_left_only ? 0 : alert_pcm; // Front Right strictly 0
             }
-        } else {
+            DSP_FlushDataCache(s_alert_pcm_buffer, SYNTH_BUFFER_SAMPLES * 2 * sizeof(int16_t));
+        } else if (!s_alert_buf_cleared) {
             memset(s_alert_pcm_buffer, 0, SYNTH_BUFFER_SAMPLES * 2 * sizeof(int16_t));
+            DSP_FlushDataCache(s_alert_pcm_buffer, SYNTH_BUFFER_SAMPLES * 2 * sizeof(int16_t));
+            s_alert_buf_cleared = true;
         }
-        DSP_FlushDataCache(s_alert_pcm_buffer, SYNTH_BUFFER_SAMPLES * 2 * sizeof(int16_t));
     }
 
     if (!g_synth.enabled || !s_synth_pcm_buffer) return;
@@ -323,49 +360,54 @@ void synth_update(float rpm, float throttle_pct, float map_kpa, int current_gear
     if (base_hz < 15.0f) base_hz = 15.0f;
     if (base_hz > 2000.0f) base_hz = 2000.0f;
 
-    float phase_inc = (base_hz * 6.2831853f) / (float)SYNTH_SAMPLE_RATE;
+    float phase_inc = (base_hz * SYNTH_TWO_PI) / (float)SYNTH_SAMPLE_RATE;
     float load_factor = (throttle_pct / 100.0f) * 0.7f + 0.3f;
+    float whine_inc = ((400.0f + (speed_mph * 18.0f)) * SYNTH_TWO_PI) / (float)SYNTH_SAMPLE_RATE;
+    float squeal_inc = ((950.0f + (fabsf(lat_g) * 300.0f)) * SYNTH_TWO_PI) / (float)SYNTH_SAMPLE_RATE;
+    float chime_inc = (784.0f * SYNTH_TWO_PI) / (float)SYNTH_SAMPLE_RATE;
+    float sc_gain = 0.15f * (throttle_pct / 100.0f);
+    bool flutter_on = (now_ms < g_synth.flutter_end_time && g_synth.layer_wastegate_flutter);
+    bool bov_on     = (now_ms < g_synth.bov_end_time && g_synth.layer_turbo_bov);
+    bool fart_on    = (now_ms < g_synth.shift_fart_end_time && g_synth.layer_upshift_fart);
+    bool squeal_on  = (g_synth.layer_tire_scrub_squeal && fabsf(lat_g) > 0.75f && speed_mph > 15.0f);
+    bool chime_ch1  = (chime_active && !g_synth.driver_alerts_front_left_only);
+    float sc_phase_scale = 4.8f;
 
     // -------------------------------------------------------------------------
-    // 3. Audio Synthesis Buffer Fill
+    // 3. Audio Synthesis Buffer Fill (Zero-Trig LUT + Xorshift32 DSP Inner Loop)
     // -------------------------------------------------------------------------
     for (int i = 0; i < SYNTH_BUFFER_SAMPLES; i++) {
         float sample = 0.0f;
 
         // Base Engine Profile Synthesis
         if (g_synth.tone_mode != TONE_OFF) {
-            float s1 = sinf(s_phase);
-            float s2 = sinf(s_phase * 2.0f);
-            float s3 = sinf(s_phase * 3.0f);
+            float s1 = fast_sin_lut(s_phase);
+            float s2 = fast_sin_lut(s_phase * 2.0f);
+            float s3 = fast_sin_lut(s_phase * 3.0f);
 
             switch (g_synth.tone_mode) {
                 case TONE_AUDI_GROUP_B_5CYL:
-                    // 5-Cylinder asymmetric harmonic signature (fundamental + 2.5x subharmonic warble)
-                    sample = (s1 * 0.55f) + (s2 * 0.25f) + (sinf(s_phase * 2.5f) * 0.30f) + (s3 * 0.15f);
+                    sample = (s1 * 0.55f) + (s2 * 0.25f) + (fast_sin_lut(s_phase * 2.5f) * 0.30f) + (s3 * 0.15f);
                     break;
 
                 case TONE_V10_SUPERCAR:
-                    // High-order sharp harmonic scream
-                    sample = (s1 * 0.35f) + (s2 * 0.35f) + (sinf(s_phase * 4.0f) * 0.20f) + (sinf(s_phase * 5.0f) * 0.15f);
+                    sample = (s1 * 0.35f) + (s2 * 0.35f) + (fast_sin_lut(s_phase * 4.0f) * 0.20f) + (fast_sin_lut(s_phase * 5.0f) * 0.15f);
                     break;
 
                 case TONE_CYBER_TURBINE:
-                    sample = (s1 * 0.7f) + (sinf(s_phase * 3.1415f) * 0.3f);
+                    sample = (s1 * 0.7f) + (fast_sin_lut(s_phase * 3.1415f) * 0.3f);
                     break;
 
                 case TONE_BMW_INLINE_6:
-                    // Silky acoustic resonance at 3rd and 6th order
-                    sample = (s1 * 0.50f) + (sinf(s_phase * 2.0f) * 0.28f) + (sinf(s_phase * 3.0f) * 0.22f) + (sinf(s_phase * 6.0f) * 0.10f);
+                    sample = (s1 * 0.50f) + (s2 * 0.28f) + (s3 * 0.22f) + (fast_sin_lut(s_phase * 6.0f) * 0.10f);
                     break;
 
                 case TONE_V8_CROSSPLANE_BURBLE:
-                    // Low-frequency syncopated rumble
-                    sample = (s1 * 0.60f) + (sinf(s_phase * 0.5f) * 0.35f) + (s2 * 0.25f);
+                    sample = (s1 * 0.60f) + (fast_sin_lut(s_phase * 0.5f) * 0.35f) + (s2 * 0.25f);
                     break;
 
                 case TONE_ROTARY_BAP_BAP:
-                    // High-frequency buzzing apex seals + lopey idle pulses
-                    sample = (s1 * 0.40f) + (s2 * 0.35f) + (sinf(s_phase * 9.0f) * 0.25f);
+                    sample = (s1 * 0.40f) + (s2 * 0.35f) + (fast_sin_lut(s_phase * 9.0f) * 0.25f);
                     break;
 
                 default:
@@ -376,66 +418,61 @@ void synth_update(float rpm, float throttle_pct, float map_kpa, int current_gear
         }
 
         s_phase += phase_inc;
-        if (s_phase > 6.2831853f) s_phase -= 6.2831853f;
+        if (s_phase > SYNTH_TWO_PI) s_phase -= SYNTH_TWO_PI;
 
         // Layer: Turbo Spool Whine + Supercharger Whine
         if (g_synth.layer_supercharger) {
-            float sc_hz = (rpm / 60.0f) * 12.0f; // 12-lobe Roots blower whine
-            float sc_inc = (sc_hz * 6.2831853f) / (float)SYNTH_SAMPLE_RATE;
-            sample += sinf(s_phase * 4.8f) * 0.15f * (throttle_pct / 100.0f);
+            sample += fast_sin_lut(s_phase * sc_phase_scale) * sc_gain;
         }
 
         // Layer: Dog Box Straight-Cut Racing Transmission Whine
         if (g_synth.layer_dogbox_gear_whine && speed_mph > 5.0f) {
-            float whine_hz = 400.0f + (speed_mph * 18.0f); // Proportional to vehicle road speed
-            s_gear_whine_phase += (whine_hz * 6.2831853f) / (float)SYNTH_SAMPLE_RATE;
-            if (s_gear_whine_phase > 6.2831853f) s_gear_whine_phase -= 6.2831853f;
-            sample += sinf(s_gear_whine_phase) * 0.18f;
+            s_gear_whine_phase += whine_inc;
+            if (s_gear_whine_phase > SYNTH_TWO_PI) s_gear_whine_phase -= SYNTH_TWO_PI;
+            sample += fast_sin_lut(s_gear_whine_phase) * 0.18f;
         }
 
         // Layer: Wastegate Flutter ("Stututu")
-        if (now_ms < g_synth.flutter_end_time && g_synth.layer_wastegate_flutter) {
+        if (flutter_on) {
             s_flutter_phase += 0.08f;
-            float flutter_amp = (sinf(s_flutter_phase * 18.0f) > 0.0f) ? 0.35f : -0.1f;
-            float white_noise = ((float)(rand() % 2000) / 1000.0f) - 1.0f;
+            if (s_flutter_phase > SYNTH_TWO_PI) s_flutter_phase -= SYNTH_TWO_PI;
+            float flutter_amp = (fast_sin_lut(s_flutter_phase * 18.0f) > 0.0f) ? 0.35f : -0.1f;
+            float white_noise = fast_noise_f();
             sample += (white_noise * 0.25f + flutter_amp * 0.20f) * g_synth.sfx_volume;
         }
 
         // Layer: Blow-Off Valve (BOV) Whoosh
-        if (now_ms < g_synth.bov_end_time && g_synth.layer_turbo_bov) {
-            float white_noise = ((float)(rand() % 2000) / 1000.0f) - 1.0f;
-            sample += white_noise * 0.40f * g_synth.sfx_volume;
+        if (bov_on) {
+            sample += fast_noise_f() * 0.40f * g_synth.sfx_volume;
         }
 
         // Layer: 09G Shift Fart (Ignition Cut DSG Braap)
-        if (now_ms < g_synth.shift_fart_end_time && g_synth.layer_upshift_fart) {
-            float braap_pulse = ((float)(rand() % 2000) / 1000.0f) - 1.0f;
-            sample = (sample * 0.2f) + (braap_pulse * 0.75f * g_synth.sfx_volume);
+        if (fart_on) {
+            sample = (sample * 0.2f) + (fast_noise_f() * 0.75f * g_synth.sfx_volume);
         }
 
         // Layer: Overrun Pops & Bangs
         if (trigger_pop) {
-            float pop_noise = ((float)(rand() % 2000) / 1000.0f) - 1.0f;
-            sample += pop_noise * 0.85f * g_synth.sfx_volume;
+            sample += fast_noise_f() * 0.85f * g_synth.sfx_volume;
         }
 
         // Layer: Anti-lag Shotgun Bang
         if (trigger_antilag) {
-            float bang = ((float)(rand() % 2000) / 1000.0f) - 1.0f;
-            sample += bang * 1.2f * g_synth.sfx_volume;
+            sample += fast_noise_f() * 1.2f * g_synth.sfx_volume;
         }
 
         // Layer: Tire Scrub Squeal (Hard cornering > 0.75G)
-        if (g_synth.layer_tire_scrub_squeal && fabsf(lat_g) > 0.75f && speed_mph > 15.0f) {
-            float squeal_hz = 950.0f + (fabsf(lat_g) * 300.0f);
-            s_bov_phase += (squeal_hz * 6.2831853f) / (float)SYNTH_SAMPLE_RATE;
-            sample += sinf(s_bov_phase) * 0.22f;
+        if (squeal_on) {
+            s_bov_phase += squeal_inc;
+            if (s_bov_phase > SYNTH_TWO_PI) s_bov_phase -= SYNTH_TWO_PI;
+            sample += fast_sin_lut(s_bov_phase) * 0.22f;
         }
 
         // Layer: 80s Highway Speed Chime on Channel 1 ONLY when FL-only alert routing is OFF
-        if (chime_active && !g_synth.driver_alerts_front_left_only) {
-            s_chime_phase += (784.0f * 6.2831853f) / (float)SYNTH_SAMPLE_RATE; // G5 note chime
-            sample += sinf(s_chime_phase) * 0.25f;
+        if (chime_ch1) {
+            s_chime_phase += chime_inc;
+            if (s_chime_phase > SYNTH_TWO_PI) s_chime_phase -= SYNTH_TWO_PI;
+            sample += fast_sin_lut(s_chime_phase) * 0.25f;
         }
 
         // Master Volume & Soft Saturation Limiter

@@ -11,13 +11,16 @@
 #include "battery_monitor.h"
 #include "day_night_adapter.h"
 #include "config_sync_server.h"
+#include "power_manager.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define CONFIG_PATH "sdmc:/3ds/jetta_telemetry_pro_v2_4/layout.cfg"
+#define CONFIG_PATH "sdmc:/3ds/jetta_telemetry_pro_v2_5/layout.cfg"
 
 static layout_config_t s_config;
+static bool            s_save_pending = false;
+static u64             s_last_dirty_ms = 0;
 
 static const char* s_split_pane_names[SPLIT_PANE_COUNT] = {
     "Nav Map",
@@ -135,6 +138,12 @@ void layout_reset_defaults(void) {
     s_config.auto_night_theme              = THEME_STEALTH_OLED_RED;
     s_config.config_sync_server_enabled    = false; // STRICT OPTION: Default OFF
     s_config.config_sync_server_persist    = false; // STRICT OPTION: Default OFF
+
+    // Pro V2.5 Hardware Profile & Persistent Power Saver
+    s_config.hw_model_selected             = false; // Prompt Old vs New 3DS on first init
+    s_config.hw_model                      = 1;     // 0=Old 3DS, 1=New 3DS
+    s_config.power_saver_enabled           = false;
+    s_config.bottom_half_rate_enabled      = false;
 
     strncpy(s_config.wifi_ssid, "VW_JETTA_CAN", 31);
     strncpy(s_config.target_ip, "192.168.4.1", 31);
@@ -366,6 +375,10 @@ bool layout_load_from_sd(void) {
         else if (sscanf(line, "auto_night_theme=%d", &ival) == 1 && ival >= 0 && ival < THEME_COUNT) s_config.auto_night_theme = (dashboard_theme_id_t)ival;
         else if (sscanf(line, "config_sync_en=%d", &ival) == 1) s_config.config_sync_server_enabled = (ival != 0);
         else if (sscanf(line, "config_sync_persist=%d", &ival) == 1) s_config.config_sync_server_persist = (ival != 0);
+        else if (sscanf(line, "hw_selected=%d", &ival) == 1) s_config.hw_model_selected = (ival != 0);
+        else if (sscanf(line, "hw_model=%d", &ival) == 1) s_config.hw_model = (uint8_t)((ival == 0) ? 0 : 1);
+        else if (sscanf(line, "power_saver=%d", &ival) == 1) s_config.power_saver_enabled = (ival != 0);
+        else if (sscanf(line, "btm_half_rate=%d", &ival) == 1) s_config.bottom_half_rate_enabled = (ival != 0);
         else if (sscanf(line, "synth_volume=%f", &fval) == 1) s_config.synth_volume = fval;
         else if (sscanf(line, "target_ip=%31s", sval) == 1) strncpy(s_config.target_ip, sval, 31);
         else if (sscanf(line, "target_port=%d", &ival) == 1) s_config.target_port = (uint16_t)ival;
@@ -429,9 +442,10 @@ bool layout_save_to_sd(void) {
     s_config.auto_night_theme           = day_night_get_night_theme();
     s_config.config_sync_server_persist = config_sync_is_persist_enabled();
     s_config.config_sync_server_enabled = (s_config.config_sync_server_persist && config_sync_is_enabled());
+    s_config.power_saver_enabled        = power_saver_is_enabled();
     s_config.theme                   = theme_get_current();
 
-    fprintf(f, "# Jetta 3DS Telemetry Pro V2.4 Configuration\n");
+    fprintf(f, "# Jetta 3DS Telemetry Pro V2.5 Configuration\n");
     fprintf(f, "style=%d\n", s_config.style);
     fprintf(f, "theme=%d\n", s_config.theme);
     fprintf(f, "units=%d\n", s_config.units);
@@ -489,13 +503,30 @@ bool layout_save_to_sd(void) {
     fprintf(f, "auto_night_theme=%d\n", (int)s_config.auto_night_theme);
     fprintf(f, "config_sync_persist=%d\n", s_config.config_sync_server_persist ? 1 : 0);
     fprintf(f, "config_sync_en=%d\n", (s_config.config_sync_server_persist && s_config.config_sync_server_enabled) ? 1 : 0);
+    fprintf(f, "hw_selected=%d\n", s_config.hw_model_selected ? 1 : 0);
+    fprintf(f, "hw_model=%d\n", (int)s_config.hw_model);
+    fprintf(f, "power_saver=%d\n", s_config.power_saver_enabled ? 1 : 0);
+    fprintf(f, "btm_half_rate=%d\n", s_config.bottom_half_rate_enabled ? 1 : 0);
     fprintf(f, "synth_volume=%.2f\n", s_config.synth_volume);
     fprintf(f, "target_ip=%s\n", s_config.target_ip);
     fprintf(f, "target_port=%d\n", s_config.target_port);
 
     fclose(f);
     controls_save_to_sd();
+    s_save_pending = false;
     return true;
+}
+
+void layout_request_save_debounced(void) {
+    s_save_pending = true;
+    s_last_dirty_ms = osGetTime();
+}
+
+void layout_flush_pending_save(bool force) {
+    if (!s_save_pending) return;
+    if (force || (osGetTime() - s_last_dirty_ms) >= 1500) {
+        layout_save_to_sd();
+    }
 }
 
 bool layout_export_qr_string(char* out_buf, size_t buf_len) {
@@ -546,6 +577,7 @@ bool layout_export_qr_string(char* out_buf, size_t buf_len) {
     s_config.auto_night_theme           = day_night_get_night_theme();
     s_config.config_sync_server_persist = config_sync_is_persist_enabled();
     s_config.config_sync_server_enabled = (s_config.config_sync_server_persist && config_sync_is_enabled());
+    s_config.power_saver_enabled        = power_saver_is_enabled();
     s_config.theme                   = theme_get_current();
 
     // Pack 24 base + 8 extended boolean flags into single 32-bit word
@@ -588,6 +620,10 @@ bool layout_export_qr_string(char* out_buf, size_t buf_len) {
     if (s_config.auto_day_night_enabled)        ext_flags |= (1UL << 1);
     if (s_config.config_sync_server_persist)    ext_flags |= (1UL << 2);
     if (s_config.config_sync_server_persist && s_config.config_sync_server_enabled) ext_flags |= (1UL << 3);
+    if (s_config.hw_model == 1)                 ext_flags |= (1UL << 4);
+    if (s_config.power_saver_enabled)           ext_flags |= (1UL << 5);
+    if (s_config.bottom_half_rate_enabled)      ext_flags |= (1UL << 6);
+    if (s_config.hw_model_selected)             ext_flags |= (1UL << 7);
 
     // Pack 8 gauge slot PIDs (4 bits each = 32-bit word)
     uint32_t slot_mask = 0;
@@ -596,7 +632,7 @@ bool layout_export_qr_string(char* out_buf, size_t buf_len) {
     }
 
     snprintf(out_buf, buf_len,
-             "VW24:%d:%d:%d:%d:%.2f:%.2f:%.2f:%.2f:%.2f:%.2f:%lX:%.2f:%d:%lu:%d:%.2f:%d:%d:%d:%08lX:%d:%d:%lX:%d:%d",
+             "VW25:%d:%d:%d:%d:%.2f:%.2f:%.2f:%.2f:%.2f:%.2f:%lX:%.2f:%d:%lu:%d:%.2f:%d:%d:%d:%08lX:%d:%d:%lX:%d:%d",
              s_config.style, s_config.theme, s_config.units, s_config.conn_mode,
              s_config.gauge_scale, s_config.tile_scale, s_config.text_scale,
              s_config.model_3d_scale, s_config.shift_bar_scale, s_config.map_scale,
@@ -613,15 +649,15 @@ bool layout_export_qr_string(char* out_buf, size_t buf_len) {
 bool layout_import_qr_string(const char* in_str) {
     if (!in_str) return false;
 
-    // Check for V2.4 format with all features
-    if (strncmp(in_str, "VW24:", 5) == 0) {
+    // Check for V2.5 / V2.4 format with all features
+    if (strncmp(in_str, "VW25:", 5) == 0 || strncmp(in_str, "VW24:", 5) == 0) {
         int style, theme, units, conn, mii_m, synth_t, sl_src, sl_val, verb;
         int sp_l = 0, sp_r = 1;
         int day_thm = THEME_VW_INDIGO, ngt_thm = THEME_STEALTH_OLED_RED;
         float g_scale, ti_scale, tx_scale, m3_scale, sh_scale, mp_scale, gas_p, synth_vol;
         unsigned long flags, mii_b, slot_m, ext_flags = 0;
 
-        int parsed = sscanf(in_str, "VW24:%d:%d:%d:%d:%f:%f:%f:%f:%f:%f:%lx:%f:%d:%lu:%d:%f:%d:%d:%d:%lx:%d:%d:%lx:%d:%d",
+        int parsed = sscanf(in_str + 5, "%d:%d:%d:%d:%f:%f:%f:%f:%f:%f:%lx:%f:%d:%lu:%d:%f:%d:%d:%d:%lx:%d:%d:%lx:%d:%d",
                             &style, &theme, &units, &conn,
                             &g_scale, &ti_scale, &tx_scale, &m3_scale, &sh_scale, &mp_scale,
                             &flags, &gas_p, &mii_m, &mii_b,
@@ -685,6 +721,17 @@ bool layout_import_qr_string(const char* in_str) {
                 s_config.config_sync_server_enabled = (s_config.config_sync_server_persist && ((ext_flags & (1UL << 3)) != 0));
                 if (day_thm >= 0 && day_thm < THEME_COUNT) s_config.auto_day_theme = (dashboard_theme_id_t)day_thm;
                 if (ngt_thm >= 0 && ngt_thm < THEME_COUNT) s_config.auto_night_theme = (dashboard_theme_id_t)ngt_thm;
+                if (strncmp(in_str, "VW25:", 5) == 0) {
+                    s_config.hw_model = ((ext_flags & (1UL << 4)) != 0) ? 1 : 0;
+                    s_config.bottom_half_rate_enabled = ((ext_flags & (1UL << 6)) != 0);
+                    s_config.hw_model_selected = ((ext_flags & (1UL << 7)) != 0);
+                    g_power.hw_model = (hw_model_t)s_config.hw_model;
+                    g_power.hw_model_selected = s_config.hw_model_selected;
+                    osSetSpeedupEnable(s_config.hw_model == 1);
+                    s_config.power_saver_enabled = ((ext_flags & (1UL << 5)) != 0);
+                    g_power.power_saver_active = s_config.power_saver_enabled;
+                    power_saver_save_to_sd();
+                }
             }
 
             s_config.gas_price_per_gal = gas_p;

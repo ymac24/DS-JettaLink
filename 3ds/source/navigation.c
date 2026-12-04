@@ -56,9 +56,7 @@ static void latlon_to_tile(float lat, float lon, int zoom, int* out_x, int* out_
 static void nav_draw_label(float x, float y, float z, float size, u32 color, const char* str) {
     if (!s_nav_text_buf || !str) return;
     C2D_Text text;
-    C2D_TextBufClear(s_nav_text_buf);
     C2D_TextParse(&text, s_nav_text_buf, str);
-    C2D_TextOptimize(&text);
     C2D_DrawText(&text, C2D_WithColor, x, y, z, size, size, color);
 }
 
@@ -90,7 +88,7 @@ void nav_init(void) {
     snprintf(g_nav.ota_status, sizeof(g_nav.ota_status), "Offline Mode (Ready)");
 
     if (!s_nav_text_buf) {
-        s_nav_text_buf = C2D_TextBufNew(512);
+        s_nav_text_buf = C2D_TextBufNew(1024);
     }
 }
 
@@ -701,6 +699,7 @@ bool nav_trigger_hotspot_ota_update(const char* query) {
 
 // Render Turn-by-Turn Banner on Top Screen with High-Contrast Accessibility
 void nav_render_turn_banner(float x, float y, float w, float h) {
+    if (s_nav_text_buf) C2D_TextBufClear(s_nav_text_buf);
     const theme_palette_t* pal = theme_get_palette();
     bool high_contrast = g_nav.accessibility_high_contrast;
 
@@ -783,6 +782,7 @@ static void project_3d_map_pt(float wx, float wz, float cx, float horizon_y, flo
 
 // Render Live Moving Map & Vehicle Pointer (Classic 2D or True 3D Perspective Option)
 void nav_render_top_map(float x, float y, float w, float h, float scale) {
+    if (s_nav_text_buf) C2D_TextBufClear(s_nav_text_buf);
     const theme_palette_t* pal = theme_get_palette();
     float eff_scale = g_nav.speed_auto_zoom_enabled ? (scale * g_nav.auto_zoom_scale) : scale;
     if (eff_scale < 0.45f) eff_scale = 0.45f;

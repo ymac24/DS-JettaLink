@@ -9,7 +9,7 @@
 extern "C" {
 #endif
 
-#define CTRL_MAX_PAGES 10
+#define CTRL_MAX_PAGES 11
 
 typedef enum {
     CTRL_BTN_DPAD_UP = 0,
@@ -68,6 +68,9 @@ typedef enum {
     ACTION_TOGGLE_AUTO_DAY_NIGHT,
     ACTION_TOGGLE_DEAD_RECKONING,
     ACTION_TOGGLE_CONFIG_SYNC,
+    ACTION_TOGGLE_POWER_SAVER,
+    ACTION_CYCLE_FPS_LIMIT,
+    ACTION_TOGGLE_TRIP_LOGGER,
     ACTION_COUNT
 } ctrl_action_id_t;
 

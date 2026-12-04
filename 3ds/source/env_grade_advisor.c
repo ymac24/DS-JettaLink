@@ -22,9 +22,7 @@ static vag_gear_t s_prev_suggested_gear = GEAR_DRIVE;
 static void env_draw_label(float x, float y, float z, float size, u32 color, const char* str) {
     if (!s_env_text_buf || !str) return;
     C2D_Text text;
-    C2D_TextBufClear(s_env_text_buf);
     C2D_TextParse(&text, s_env_text_buf, str);
-    C2D_TextOptimize(&text);
     C2D_DrawText(&text, C2D_WithColor, x, y, z, size, size, color);
 }
 
@@ -311,6 +309,7 @@ void env_grade_update(float ambient_c, float baro_kpa, float gps_alt_m, float sp
 
 void env_render_elevation_strip(float x, float y, float w, float h, float parallax_x, units_system_t units) {
     if (!g_env_grade.grade_advisor_enabled) return;
+    if (s_env_text_buf) C2D_TextBufClear(s_env_text_buf);
 
     float sx = x + parallax_x;
     C2D_DrawRectSolid(sx, y, 0.50f, w, h, C2D_Color32(14, 20, 32, 235));

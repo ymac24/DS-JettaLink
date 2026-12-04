@@ -63,7 +63,7 @@ void safety_monitor_init(void) {
     g_safety.tire_monitor.baseline_rr = 1.0f;
 
     // Try loading SD card custom cameras
-    safety_camera_load_sd("sdmc:/3ds/jetta_telemetry_pro_v2_4/cameras.csv");
+    safety_camera_load_sd("sdmc:/3ds/jetta_telemetry_pro_v2_5/cameras.csv");
 }
 
 void safety_monitor_cleanup(void) {
@@ -137,9 +137,14 @@ void safety_monitor_update(float lat, float lon, float current_speed_mph, float 
 
     if (g_safety.camera_alerts_enabled && (lat != 0.0f || lon != 0.0f)) {
         float closest_dist = ALERT_DISTANCE_FEET;
+        float closest_bearing = 0.0f;
         int closest_idx = -1;
 
         for (int i = 0; i < s_camera_count; i++) {
+            // Fast bounding-box pre-filter (~3,640ft) skips Haversine trig for out-of-range cameras
+            if (fabsf(lat - s_cameras[i].lat) > 0.01f || fabsf(lon - s_cameras[i].lon) > 0.01f) {
+                continue;
+            }
             float dist = calculate_distance_feet(lat, lon, s_cameras[i].lat, s_cameras[i].lon);
             if (dist < closest_dist) {
                 // Check if camera is roughly in front of the vehicle (+/- 75 degrees of heading)
@@ -149,6 +154,7 @@ void safety_monitor_update(float lat, float lon, float current_speed_mph, float 
 
                 if (angle_diff <= 75.0f || current_speed_mph < 5.0f) {
                     closest_dist = dist;
+                    closest_bearing = bearing;
                     closest_idx = i;
                 }
             }
@@ -159,7 +165,7 @@ void safety_monitor_update(float lat, float lon, float current_speed_mph, float 
             g_safety.active_alert.type = s_cameras[closest_idx].type;
             g_safety.active_alert.speed_limit_mph = s_cameras[closest_idx].speed_limit_mph;
             g_safety.active_alert.distance_feet = closest_dist;
-            g_safety.active_alert.bearing_deg = calculate_bearing_deg(lat, lon, s_cameras[closest_idx].lat, s_cameras[closest_idx].lon);
+            g_safety.active_alert.bearing_deg = closest_bearing;
             g_safety.active_alert.over_speed = (current_speed_mph > s_cameras[closest_idx].speed_limit_mph + 3.0f);
             strncpy(g_safety.active_alert.name, s_cameras[closest_idx].name, 31);
             g_safety.active_alert.name[31] = '\0';

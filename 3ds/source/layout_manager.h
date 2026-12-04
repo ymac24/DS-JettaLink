@@ -126,6 +126,12 @@ typedef struct {
     bool                 config_sync_server_enabled;  // STRICT OPTION: Default OFF
     bool                 config_sync_server_persist;  // STRICT OPTION: Default OFF
 
+    // Pro V2.5 Hardware Profile & Persistent Power Saver
+    bool                 hw_model_selected;
+    uint8_t              hw_model;                    // 0: Old 3DS (60FPS Opt), 1: New 3DS
+    bool                 power_saver_enabled;
+    bool                 bottom_half_rate_enabled;
+
     // Connection configuration
     char wifi_ssid[32];
     char target_ip[32];
@@ -137,6 +143,8 @@ void layout_reset_defaults(void);
 void layout_apply_to_subsystems(void);
 bool layout_load_from_sd(void);
 bool layout_save_to_sd(void);
+void layout_request_save_debounced(void);
+void layout_flush_pending_save(bool force);
 
 layout_config_t* layout_get_current(void);
 void layout_set_style(layout_style_id_t style);

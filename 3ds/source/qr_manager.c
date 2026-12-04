@@ -62,7 +62,7 @@ void qr_manager_generate(const char* qr_str, const char* title) {
     );
     if (ok) {
         s_qr_state = QR_VIEW_SHOW_CODE;
-        snprintf(s_last_status, sizeof(s_last_status), "QR Generated: %d bytes (VW24 format)", (int)strlen(s_export_string));
+        snprintf(s_last_status, sizeof(s_last_status), "QR Generated: %d bytes (VW25 format)", (int)strlen(s_export_string));
     } else {
         snprintf(s_last_status, sizeof(s_last_status), "Error generating QR code!");
     }
@@ -70,12 +70,12 @@ void qr_manager_generate(const char* qr_str, const char* title) {
 
 void qr_manager_show_current_layout(void) {
     if (layout_export_qr_string(s_export_string, sizeof(s_export_string))) {
-        qr_manager_generate(s_export_string, "VW JETTA PRO V2.4 CONFIG");
+        qr_manager_generate(s_export_string, "VW JETTA PRO V2.5 CONFIG");
     }
 }
 
 bool qr_manager_import_from_file(const char* filepath) {
-    const char* path = filepath ? filepath : "sdmc:/3ds/jetta_telemetry_pro_v2_4/import_qr.txt";
+    const char* path = filepath ? filepath : "sdmc:/3ds/jetta_telemetry_pro_v2_5/import_qr.txt";
     FILE* f = fopen(path, "r");
     if (!f) {
         snprintf(s_last_status, sizeof(s_last_status), "File not found: %s", path);

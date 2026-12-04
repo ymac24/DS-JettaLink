@@ -22,6 +22,9 @@
 #include "battery_monitor.h"
 #include "day_night_adapter.h"
 #include "config_sync_server.h"
+#include "power_manager.h"
+#include "trip_logger.h"
+#include "worker_thread.h"
 #include "ui.h"
 #include "qr_manager.h"
 
@@ -40,7 +43,7 @@ int main(int argc, char* argv[]) {
     C3D_RenderTarget* top_right = C2D_CreateScreenTarget(GFX_TOP, GFX_RIGHT);
     C3D_RenderTarget* bottom    = C2D_CreateScreenTarget(GFX_BOTTOM, GFX_LEFT);
 
-    // Initialize all Pro V2.4 subsystems
+    // Initialize all Pro V2.5 subsystems
     theme_init();
     ui_init();
     qr_manager_init();
@@ -61,7 +64,11 @@ int main(int argc, char* argv[]) {
     battery_monitor_init();
     day_night_init();
     config_sync_init();
+    trip_logger_init();
+    power_manager_init();
     layout_init(); // Loads SD preferences and synchronizes defaults
+    power_sync_with_layout();
+    worker_thread_init(); // Offload UDP telemetry + NDSP synth to Core 1
 
     u64 last_time = osGetTime();
 
@@ -79,12 +86,37 @@ int main(int argc, char* argv[]) {
         hidTouchRead(&touch);
 
         u64 current_time = osGetTime();
+        power_manager_update();
+
+        // First-Boot Hardware Profile Selector (Old 3DS vs New 3DS)
+        if (power_needs_hw_selector()) {
+            last_time = current_time;
+            ui_handle_hw_selector_input(touch, kDown);
+            C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+            C2D_TargetClear(top_left, C2D_Color32(10, 14, 22, 255));
+            C2D_SceneBegin(top_left);
+            ui_render_hw_selector_top();
+            C2D_TargetClear(bottom, C2D_Color32(15, 20, 30, 255));
+            C2D_SceneBegin(bottom);
+            ui_render_hw_selector_bottom();
+            C3D_FrameEnd();
+            continue;
+        }
+
+        // Power Saver Frame/Update Limiter (5, 10, 25, 50, Unlimited) + 4.4 Parked 5 FPS Sleep
+        if (!power_should_run_tick(current_time, kDown)) {
+            gspWaitForVBlank();
+            continue;
+        }
+
         float dt_sec = (float)(current_time - last_time) / 1000.0f;
-        if (dt_sec <= 0.0f || dt_sec > 0.2f) dt_sec = 0.02f; // Clamp to ~50Hz
+        if (dt_sec <= 0.0f || dt_sec > 0.25f) dt_sec = 0.02f;
         last_time = current_time;
 
-        // 1. Process 50Hz high-speed CAN + GPS UDP telemetry
-        telemetry_update();
+        // 1. Telemetry Update (Runs on Core 1 worker thread when active; Core 0 fallback)
+        if (!worker_thread_is_running()) {
+            telemetry_update();
+        }
 
         float rpm = telemetry_get_value(PID_ENGINE_RPM, UNITS_IMPERIAL);
         float speed_mph = telemetry_get_value(PID_VEHICLE_SPEED, UNITS_IMPERIAL);
@@ -129,15 +161,25 @@ int main(int argc, char* argv[]) {
         uint8_t lights_mask = (uint8_t)g_telemetry.values[PID_LIGHTS_MASK];
         float ac_load_nm = g_telemetry.values[PID_AC_TORQUE_LOAD];
 
-        time_t rawtime;
-        time(&rawtime);
-        struct tm* timeinfo = localtime(&rawtime);
-        int hour = timeinfo ? timeinfo->tm_hour : 12;
-        int min = timeinfo ? timeinfo->tm_min : 0;
-        int yday = timeinfo ? (timeinfo->tm_yday + 1) : 180;
-        float local_hour_f = (float)hour + ((float)min / 60.0f);
+        // Throttled 1Hz RTC calendar read (saves 60Hz localtime overhead)
+        static u64 s_last_rtc_ms = 0;
+        static int s_cached_hour = 12, s_cached_min = 0, s_cached_yday = 180;
+        if (s_last_rtc_ms == 0 || (current_time - s_last_rtc_ms) >= 1000) {
+            s_last_rtc_ms = current_time;
+            time_t rawtime;
+            time(&rawtime);
+            struct tm* timeinfo = localtime(&rawtime);
+            if (timeinfo) {
+                s_cached_hour = timeinfo->tm_hour;
+                s_cached_min  = timeinfo->tm_min;
+                s_cached_yday = timeinfo->tm_yday + 1;
+            }
+        }
+        int hour = s_cached_hour;
+        float local_hour_f = (float)s_cached_hour + ((float)s_cached_min / 60.0f);
 
-        // 2. Subsystem Updates
+        // 2. Subsystem Updates (background subsystems execute only when enabled)
+        power_manager_update_vehicle(rpm, speed_mph, kDown, kHeld);
         dead_reckoning_update(lat, lon, heading, gps_fix, gps_sats, speed_kmh, steering_deg, dt_sec);
         float nav_lat = dead_reckoning_is_enabled() ? dead_reckoning_get_lat() : lat;
         float nav_lon = dead_reckoning_is_enabled() ? dead_reckoning_get_lon() : lon;
@@ -145,17 +187,44 @@ int main(int argc, char* argv[]) {
 
         nav_update();
         audio_update();
-        synth_update(rpm, throttle_pct, map_kpa, current_gear, speed_mph, lat_g);
+        if (worker_thread_is_running()) {
+            worker_thread_set_parked_mode(g_power.parked_deep_sleep_active);
+            worker_thread_post_synth_inputs(rpm, throttle_pct, map_kpa, current_gear, speed_mph, lat_g);
+        } else {
+            synth_update(rpm, throttle_pct, map_kpa, current_gear, speed_mph, lat_g);
+        }
         safety_monitor_update(nav_lat, nav_lon, speed_mph, nav_hdg, ws_fl, ws_fr, ws_rl, ws_rr, steering_deg);
         speed_limit_update(speed_mph, nav_lat, nav_lon);
-        fuel_coach_update(speed_mph, maf_gps, throttle_pct, rpm, dt_sec);
-        powertrain_health_update(rpm, throttle_pct, map_kpa, baro_kpa, current_gear, target_gear,
-                                 ect_c, atf_c, speed_mph, cyl_knock, ac_press_bar, dt_sec);
-        brake_thermal_update(brake_press_bar, speed_mph, lon_g, ambient_f, dt_sec);
-        env_grade_update(ambient_c, baro_kpa, gps_alt_m, speed_mph,
-                         (vag_gear_t)current_gear, g_brake_thermal.rotor_temp_f, brake_press_bar, dt_sec);
-        battery_monitor_update(ecu_volt, rpm, lights_mask, ac_load_nm, dt_sec);
-        day_night_update(headlights_on, nav_lat, nav_lon, yday, local_hour_f);
+
+        if (trip_logger_is_enabled()) {
+            trip_logger_push_sample((uint32_t)current_time, rpm, speed_mph, throttle_pct,
+                                    ect_c, atf_c, ecu_volt, nav_lat, nav_lon,
+                                    g_env_grade.current_grade_pct);
+            if (!worker_thread_is_running()) {
+                trip_logger_flush_if_needed();
+            }
+        }
+        layout_flush_pending_save(false);
+
+        if (g_fuel_coach.coach_enabled) {
+            fuel_coach_update(speed_mph, maf_gps, throttle_pct, rpm, dt_sec);
+        }
+        if (g_powertrain.shift_analyzer_enabled || g_powertrain.carbon_check_enabled ||
+            g_powertrain.octane_meter_enabled || g_powertrain.cold_protection_enabled) {
+            powertrain_health_update(rpm, throttle_pct, map_kpa, baro_kpa, current_gear, target_gear,
+                                     ect_c, atf_c, speed_mph, cyl_knock, ac_press_bar, dt_sec);
+        }
+        if (g_brake_thermal.enabled) {
+            brake_thermal_update(brake_press_bar, speed_mph, lon_g, ambient_f, dt_sec);
+        }
+        if (g_env_grade.black_ice_enabled || g_env_grade.grade_advisor_enabled) {
+            env_grade_update(ambient_c, baro_kpa, gps_alt_m, speed_mph,
+                             (vag_gear_t)current_gear, g_brake_thermal.rotor_temp_f, brake_press_bar, dt_sec);
+        }
+        if (g_battery_monitor.enabled) {
+            battery_monitor_update(ecu_volt, rpm, lights_mask, ac_load_nm, dt_sec);
+        }
+        day_night_update(headlights_on, nav_lat, nav_lon, s_cached_yday, local_hour_f);
         config_sync_update();
 
         // Edge-triggered Front-Left Driver Audio Alerts for Brake Thermal & Powertrain
@@ -184,12 +253,13 @@ int main(int argc, char* argv[]) {
         uint32_t current_odo = g_maintenance.current_odometer + (uint32_t)g_fuel_coach.trip_distance_miles;
         maintenance_update_odometer(current_odo);
 
-        // Mii Co-Pilot animation update
-        int nav_turn = g_nav.is_navigating ? g_nav.turn_direction : 0;
-        bool music_playing = g_audio.is_playing;
-
-        mii_copilot_update(lat_g, lon_g, speed_mph, rpm, nav_turn, music_playing,
-                           doors_mask, seatbelt_latched, headlights_on, hour, dt_sec);
+        // Mii Co-Pilot animation update (only when visible)
+        if (g_mii.mode != MII_MODE_OFF) {
+            int nav_turn = g_nav.is_navigating ? g_nav.turn_direction : 0;
+            bool music_playing = g_audio.is_playing;
+            mii_copilot_update(lat_g, lon_g, speed_mph, rpm, nav_turn, music_playing,
+                               doors_mask, seatbelt_latched, headlights_on, hour, dt_sec);
+        }
 
         qr_manager_update();
 
@@ -197,31 +267,40 @@ int main(int argc, char* argv[]) {
         ui_handle_keys(kDown, kHeld);
         ui_handle_touch(touch, kDown);
 
-        // 4. Render Pipeline
+        // 4. Render Pipeline (Static Dial Bake + Active-Eye & Idle-Bottom Throttling)
+        layout_config_t* cfg = layout_get_current();
+
         C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+        ui_prepare_baked_dials(theme_get_palette(), cfg);
 
         // Top Screen Left Eye
         C2D_TargetClear(top_left, C2D_Color32(10, 10, 10, 255));
         C2D_SceneBegin(top_left);
         ui_render_top_screen(GFX_TOP, GFX_LEFT);
 
-        // Top Screen Right Eye (Stereoscopic 3D depth)
+        // Top Screen Right Eye (Only when 3D depth enabled and slider up)
         float slider = osGet3DSliderState();
-        if (slider > 0.0f) {
+        if (slider > 0.0f && cfg && cfg->stereo_3d_depth_enabled) {
             C2D_TargetClear(top_right, C2D_Color32(10, 10, 10, 255));
             C2D_SceneBegin(top_right);
             ui_render_top_screen(GFX_TOP, GFX_RIGHT);
         }
 
-        // Bottom Screen (Interactive Touch UI)
-        C2D_TargetClear(bottom, C2D_Color32(15, 15, 20, 255));
-        C2D_SceneBegin(bottom);
-        ui_render_bottom_screen();
+        // Bottom Screen (Throttles to 30Hz idle when enabled; wakes to 60Hz on touch/keys)
+        if (power_should_render_bottom(kDown, kHeld) || g_power.low_battery_prompt_active) {
+            C2D_TargetClear(bottom, C2D_Color32(15, 15, 20, 255));
+            C2D_SceneBegin(bottom);
+            ui_render_bottom_screen();
+        }
 
         C3D_FrameEnd();
     }
 
-    // Clean Subsystem Shutdown
+    // Clean Subsystem Shutdown (Join Core 1 first, flush CSV & pending SD saves, restore LCD)
+    worker_thread_cleanup();
+    trip_logger_cleanup();
+    power_manager_cleanup();
+    layout_flush_pending_save(true);
     layout_save_to_sd();
     controls_save_to_sd();
     config_sync_cleanup();

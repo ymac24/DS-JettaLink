@@ -9,6 +9,8 @@
 day_night_state_t g_day_night;
 
 static uint32_t s_last_lcd_poll_ms = 0;
+static uint32_t s_last_solar_poll_ms = 0;
+static bool     s_solar_cached = false;
 
 void day_night_init(void) {
     memset(&g_day_night, 0, sizeof(g_day_night));
@@ -145,10 +147,14 @@ void day_night_update(bool headlights_on, float gps_lat, float gps_lon,
         }
     }
 
-    // 2. GPS Solar Elevation & Sunset Check
+    // 2. GPS Solar Elevation & Sunset Check (throttled to every 5000ms)
     g_day_night.headlights_active = headlights_on;
-    g_day_night.solar_elevation_deg = compute_solar_elevation_deg(gps_lat, gps_lon, day_of_year, local_hour_f);
-    g_day_night.solar_is_night = (g_day_night.solar_elevation_deg < 2.0f);
+    if (!s_solar_cached || (now_ms - s_last_solar_poll_ms >= 5000)) {
+        s_last_solar_poll_ms = now_ms;
+        s_solar_cached = true;
+        g_day_night.solar_elevation_deg = compute_solar_elevation_deg(gps_lat, gps_lon, day_of_year, local_hour_f);
+        g_day_night.solar_is_night = (g_day_night.solar_elevation_deg < 2.0f);
+    }
 
     bool low_lcd_night = (g_day_night.internal_brightness_pct <= 25);
     bool want_night = headlights_on || g_day_night.solar_is_night || low_lcd_night;

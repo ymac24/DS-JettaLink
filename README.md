@@ -1,10 +1,36 @@
-# Volkswagen Jetta SE (2.5L 07K / Aisin 09G) — 3DS Telemetry Pro V2.4
+# Volkswagen Jetta SE (2.5L 07K / Aisin 09G) — 3DS Telemetry Pro V2.5 (Optimization & Power Saver Edition)
 
-A complete in-car live telemetry, diagnostics, navigation, audio, sound synthesis, safety radar, brake thermal physics, powertrain health analytics, 3-tier intelligent turn callouts, and accessibility suite running on the **Nintendo New 3DS XL**, communicating wirelessly over 50Hz binary UDP with a custom **ESP32 CAN + GPS bridge** tapped into the 2013 Volkswagen Jetta SE powertrain CAN bus.
+A complete, heavily optimized in-car live telemetry, diagnostics, navigation, audio, sound synthesis, safety radar, brake thermal physics, powertrain health analytics, hardware-tailored 60 FPS tuning, and persistent Power Saver suite running on **Nintendo Old 3DS / 2DS** and **New 3DS / New 2DS XL**, communicating over 50Hz binary UDP with the **ESP32 CAN + GPS bridge** tapped into the 2013 Volkswagen Jetta SE powertrain CAN bus.
 
 ---
 
-## 🌟 What's New in Pro V2.4
+## ⚡ What's New in Pro V2.5 (The Optimization Version)
+
+### 0a. First-Boot Hardware Selector (Old 3DS 60FPS vs New 3DS Full Spec)
+- On first launch (`hw_selected=0`), displays a touch/key selector showing your auto-detected console model (`APT_CheckNew3DS`):
+  - **Old 3DS / 2DS (268 MHz Dual-Core Target 60 FPS Profile):** Automatically enables 60 FPS target defaults—single-eye 2D rendering (`stereo_3d_depth=0`, `gfxSet3D(false)`), 2D map camera (`map_3d_cam=0`), 3D Mii OFF, Engine Synth OFF, and 30Hz idle bottom-screen throttling (`btm_half_rate=1`)—while preserving Navigation, 3-tier turn callouts, Speed Limit, Camera Radar, Gauges, and Front-Left Driver Alerts.
+  - **New 3DS / New 2DS XL (804 MHz Quad-Core Full Profile):** Enables `osSetSpeedupEnable(true)`, 804 MHz CPU clock, 2 MB L2 cache, and keeps all features enabled.
+- Switchable anytime inside the `PWR` tab (`TAB_POWER`).
+
+### 0b. Zero-Compromise Engine, GPU & Core 1 Offload Optimizations
+- **Compiler & Linker Optimization (`3ds/Makefile`):** Switched from `-O2` to `-O3 -ffunction-sections -fdata-sections` with `-Wl,--gc-sections` dead-code stripping.
+- **Core 1 Background Worker (`worker_thread.h/.c`):** Enables `APT_SetAppCpuTimeLimit(30)` and spawns a Core 1 thread (`threadCreate`) to handle 50Hz UDP `telemetry_update()`, `synth_update()`, and `trip_logger_flush_if_needed()`, leaving Core 0 dedicated to physics, navigation, and PICA200 rendering (with automatic Core 0 fallback).
+- **Static VRAM Dial Backdrop Baking (`ui.c`):** Pre-renders RPM and Speed dial bezels, faces, glow rings, and 11 tick marks once per theme/scale change into 2 cached `256x256` VRAM `C3D_RenderTarget` textures (`s_dial_tex[2]`), replacing ~35 dial backdrop draws per gauge with a single `C2D_DrawImageAt` call plus dynamic needle and digits.
+- **Audio DSP Fast-Path (`sound_synth.c`):** Precomputes a 1024-entry sine lookup table (`s_sin_lut[1024]`, `fast_sin_lut`) and `xorshift32` PRNG (`fast_noise_f`) eliminating all `sinf()` and `rand() % 2000` calls inside the 2048-sample Channel 1 & Channel 2 PCM loops, plus skips redundant 8KB zero `memset` / `DSP_FlushDataCache` calls when Channel 2 alerts are idle.
+- **`C2D_TextBuf` Frame Batching & Dial Trig Tables (`ui.c`, `navigation.c`, `speed_limit.c`, `env_grade_advisor.c`):** Enlarged glyph pools (`C2D_TextBufNew(8192)` in UI, `1024` in nav) cleared **once** at frame/panel entry instead of every label call, removed per-frame `C2D_TextOptimize()` calls on dynamic strings, and precomputed 11 dial tick cosines/sines (`s_tick_cos` / `s_tick_sin`).
+- **Debounced SD Writes & Ring-Buffered Blackbox Logger (`layout_manager.c`, `trip_logger.h/.c`):** `layout_request_save_debounced()` coalesces rapid scale/theme taps into a single SD write after a 1.5s quiet window; `trip_logger` (strict default `OFF`, toggleable in `PWR`) buffers 5Hz telemetry samples into a 256-entry `LightLock` ring buffer and flushes 32-row batches to `trip_blackbox.csv` on Core 1.
+- **Sensor, GPS & RTC Overhead Reduction:** Added a `0.01 deg` (~3,640 ft) lat/lon bounding-box pre-filter and cached bearing in `safety_monitor.c`; cached solar elevation for 5000 ms in `day_night_adapter.c`; throttled `localtime()` RTC polling to 1 Hz in `main.c`; gated inactive background updates out of the loop; physically disabled 3DS Accelerometer/Gyroscope clocks via `HIDUSER_DisableGyroscope`/`HIDUSER_DisableAccelerometer` whenever Dead-Reckoning is OFF; and skipped unchanged bottom-screen GPU transfers when idle under 30Hz throttling (`power_should_render_bottom`).
+
+### 0c. Persistent Power Saver Menu, FPS/UPS Limiter, Auto-Dim, Parked Sleep & 1/4 Battery Prompt
+- Dedicated **`PWR` (`TAB_POWER`)** tab saved persistently to `sdmc:/3ds/jetta_telemetry_pro_v2_5/power_saver.cfg`:
+  - **Single-Button Master Toggle + Reversible Snapshot (`power_snapshot_t`):** Tapping `POWER SAVER` ON saves a complete persistent snapshot of your active settings to SD and suspends background features while keeping user-facing **Navigation, Turn Callouts, Speed Limit, Camera Radar, and Front-Left Alerts ON**. Tapping OFF restores every original setting—even across console reboots.
+  - **Frame Rate / Update Rate Limiter (`power_cycle_fps_limit`):** Cycle between **`Unlimited`**, **`50 FPS/UPS`**, **`25 FPS/UPS`**, **`10 FPS/UPS`**, and **`5 FPS/UPS`** inside Power Saver (`gspWaitForVBlank()` sleep pacing with instant wake on button/touch input).
+  - **8 Customizable Power Policies:** Toggle `BG Diags OFF`, `3D & Mii OFF`, `Eng Synth OFF`, `3DS IMU OFF`, `Dim Btm LCD` (dims bottom backlight via `GSPLCD_SetBrightnessRaw` after 8s idle, restores on touch/exit), `Parked 5FPS` (drops to **5 FPS** after 45s at `RPM < 50` and `Speed < 1 MPH`, wakes immediately on engine start/motion/touch), `Btm 30Hz Idle`, and `1/4 Batt Prompt`.
+  - **Automatic <= 1/4 Battery Prompt:** Polls `PTMU_GetBatteryLevel()` / `PTMU_GetBatteryChargeState()` every 2 seconds and automatically prompts on both screens (with a Front-Left chime) when battery reaches <= 1 bar (`~25%`, `level <= 2`) while unplugged, with 1-tap `ENABLE (A)` or `DISMISS (B)`.
+
+---
+
+## 🌟 Navigation & Core Features (Carried Forward from Pro V2.4)
 
 ### 1. Intelligent 3-Tier Navigation Turn Callout Engine
 Specifically designed to keep eyes on the road and give anticipatory, physics-based voice and chime cues:
@@ -81,8 +107,8 @@ All instructions and callouts are engineered for maximum legibility and accessib
 
 ### 4. Comprehensive QR Code Architecture (100% Feature Serialization)
 The `TAB_SHARE_QR` tab provides bidirectional QR code sharing encoding **EVERY** feature in the application:
-- **`VW24:` Unified Payload Protocol:**
-  - Encodes **25 structured fields** containing all system features and preferences (backward compatible with 20-field / 22-field `VW24:` and legacy `VW23:` strings):
+- **`VW25:` Unified Payload Protocol:**
+  - Encodes **25 structured fields** containing all system features, hardware profile, and power saver preferences (backward compatible with `VW24:` and legacy `VW23:` strings):
     - **Layout & Appearance:** Current style (0–13), theme (0–9), units (Imperial/Metric), connection mode.
     - **6 Continuous Scale Factors:** Dial gauge scale, card tile scale, text scale, 3D Jetta chassis scale, race shift LED scale, satellite map zoom/scale.
     - **32-Bit Feature Mask + Extended Headroom Mask (`ext_flags`):** Camera radar, tire monitor, hypermiling guy, sound synthesizer master, all 9 individual synth layers (BOV, pops, shift fart, supercharger, wastegate flutter, dogbox whine, anti-lag, tire squeal, touge chime), Waze speed limit, 09G shift flare analyzer, 07K carbon check, 5-cyl octane adaptation, cold fluid protection, brake thermal model, smart SD ducking, corner advisory, voice prompts master, turn speed advisory switch, accessibility high contrast, **Black Ice warning (`black_ice_en`)**, **Grade/Gear advisor (`grade_advisor_en`)**, **Stereoscopic 3D depth layering (`stereo_3d_depth`)**, **Gravel GUI (`gravel_gui`)**, **Front-Left-only driver alerts (`driver_fl_only`)**, **Sensor-Fused Dead-Reckoning (`dead_reck`)**, **Battery/Alternator Monitor (`batt_mon`)**, **True 3D Map Camera (`map_3d_cam`)**, plus extended flags (`auto_zoom`, `auto_day_night`, `config_sync_persist`, and `config_sync_en` when persisted).
@@ -154,7 +180,10 @@ The `TAB_SHARE_QR` tab provides bidirectional QR code sharing encoding **EVERY**
 ---
 
 ### 7. Persistent User Preference Memory
-Stored on SD card at `sdmc:/3ds/jetta_telemetry_pro_v2_4/layout.cfg` and `controls.cfg`:
+Stored on SD card at `sdmc:/3ds/jetta_telemetry_pro_v2_5/layout.cfg`, `controls.cfg`, and `power_saver.cfg`:
+- `hw_selected` / `hw_model` (First-boot Old 3DS vs New 3DS profile selection)
+- `power_saver` / `power_saver.cfg` (Persistent Power Saver state, 8 policy flags, and full `snap_*` restore snapshot)
+- `btm_half_rate` (Bottom-screen 30Hz idle / 60Hz instant-wake throttle; Default ON for Old 3DS, OFF for New 3DS)
 - `voice_prompts` (Default: ON)
 - `nav_verbosity` (0=DETAILED, 1=STANDARD, 2=MINIMAL, 3=ALERTS_ONLY, 4=MUTED)
 - `turn_speed_en` (Default: 1 = ON)
@@ -219,58 +248,56 @@ Stored on SD card at `sdmc:/3ds/jetta_telemetry_pro_v2_4/layout.cfg` and `contro
 
 ---
 
-## ⚡ Performance & Hardware Resource Analysis (Pro V2.4)
+## ⚡ Performance & Hardware Resource Analysis (Pro V2.5 Analytical Projections)
+
+*(Note: Because `arm-none-eabi-gcc` builds via GitHub CI rather than local physical hardware profiling here, all figures below are engineering estimates derived from the V2.4 baseline plus V2.5's `-O3`, Core 1 worker thread, static VRAM dial baking, 1024-entry LUT DSP, single-clear `C2D_TextBuf` batching, Haversine bounding-box filter, bottom LCD auto-dim, Parked 5 FPS Deep Sleep, and FPS/UPS limiter.)*
 
 ### 1. Hardware Architecture Overview
-- **Old 3DS / 2DS (O3DS):** Dual-Core ARM11 MPCore @ **268.11 MHz**, 128 MB FCRAM (~64 MB user accessible), DMP PICA200 GPU @ 268 MHz, Dual-Channel TeakLite II DSP.
-- **New 3DS / New 2DS XL (N3DS):** Quad-Core ARM11 MPCore @ **804.34 MHz** (unlocked clock via Luma3DS), **2 MB L2 cache**, 256 MB FCRAM (~124 MB user accessible), DMP PICA200 GPU @ 268 MHz, Dual-Channel TeakLite II DSP.
+- **Old 3DS / 2DS (O3DS):** Dual-Core ARM11 MPCore @ **268.11 MHz**, 128 MB FCRAM (~64 MB user accessible), DMP PICA200 GPU @ 268 MHz (6 MB VRAM), Dual-Channel TeakLite II DSP.
+- **New 3DS / New 2DS XL (N3DS):** Quad-Core ARM11 MPCore @ **804.34 MHz** (`osSetSpeedupEnable(true)`), **2 MB L2 cache**, 256 MB FCRAM (~124 MB user accessible), DMP PICA200 GPU @ 268 MHz (6 MB VRAM), Dual-Channel TeakLite II DSP.
 
-### 2. Comparative Performance Metrics
+### 2. Performance Stats Table (By Mode & FPS/UPS Limiter Setting)
 
-| Metric | Old 3DS / 2DS (268 MHz) | New 3DS / New 3DS XL (804 MHz) | Notes & Budget Thresholds |
-| :--- | :---: | :---: | :--- |
-| **Target Framerate** | **48.0 – 54.0 FPS** (Stress 3D) / **58.0 – 60.0 FPS** (2D) | **60.0 FPS** (Locked Across All 14 Layouts) | 16.6 ms frame budget |
-| **Frame Time (2D Cluster Layouts)**| **11.2 ms – 13.5 ms** | **3.4 ms – 4.1 ms** | Powertrain + brake model + callouts |
-| **Frame Time (Map + High Contrast Banner)**| **15.1 ms** (2D) / **20.4 ms** (3D Slider MAX) | **5.1 ms** (2D) / **6.2 ms** (3D Slider MAX) | Closed caption overlay + vector raster |
-| **CPU Core 0 Utilization (App/Physics)**| **85% – 93%** (Gauges) / **94% – 98%** (Map+All) | **28% – 32%** (Gauges) / **36% – 41%** (Map+All) | Braking time solver ($t_{\text{to\_brake}}$) + synth |
-| **CPU Core 1 Utilization (Network/OS)**| **18% – 22%** | **6% – 8%** | 50Hz CAN UDP + background GPS thread |
-| **DSP Audio Load (Dual Channel + Chimes)**| **28% DSP load** (DMA streaming) | **28% DSP load** (DMA streaming) | Dual-frequency acoustic chimes + ducking |
-| **RAM / FCRAM Footprint** | **46.8 MB** / 64 MB (73.1%) | **46.8 MB** / 124 MB (37.7%) | Callout history buffers + accessibility fonts |
-| **VRAM Consumption** | **4.7 MB** / 6.0 MB (78.3%) | **4.7 MB** / 6.0 MB (78.3%) | High-contrast glyphs, speech bubbles, atlas |
-| **PICA200 Draw Calls / Frame** | ~104 calls | ~104 calls | Multi-layer speech banner + apex badges |
-| **Decel Deceleration Physics Solver**| **0.5 ms** / frame (O3DS) | **0.1 ms** / frame (N3DS) | Dynamic braking initiation countdown |
+| Operating Mode / Power Saver Cap | Old 3DS FPS & Core 0 Load | New 3DS FPS & Core 0 Load | Core 1 Worker | GPU / VRAM / Budget Notes |
+| :--- | :---: | :---: | :---: | :--- |
+| **O3DS 60 FPS Default Profile (2D)** | **60.0 FPS** (~42%–55% C0) | **60.0 FPS** (~16%–21% C0) | UDP + Ch2 FL (~3–6%) | Single-eye 2D + Baked Dials + 30Hz Idle Bottom |
+| **Full Features Active (Map + 3D MAX)** | **~50–55 FPS** (~86%–92% C0) | **60.0 FPS** (~22%–27% C0) | UDP + LUT Synth (~6–10%) | 2x Eye Draw + +512 KB VRAM Baked Dials |
+| **Power Saver — `Unlimited` (60 FPS)** | **60.0 FPS** (~35%–45% C0) | **60.0 FPS** (~14%–18% C0) | UDP @ 60Hz, BG OFF | BG Diags/3D/Mii/Synth/IMU OFF; Bottom LCD Dims |
+| **Power Saver — `50 FPS/UPS`** | **50.0 FPS** (~29%–38% C0) | **50.0 FPS** (~11%–15% C0) | UDP + Nav/UI @ 20 ms | Matches 50 Hz ESP32 CAN rate (zero wasted renders) |
+| **Power Saver — `25 FPS/UPS`** | **25.0 FPS** (~15%–20% C0) | **25.0 FPS** (~6%–8% C0) | UDP Live; Core 0 @ 40 ms | Half GPU/LCD draw power; instant wake on touch |
+| **Power Saver — `10 FPS/UPS`** | **10.0 FPS** (~6%–9% C0) | **10.0 FPS** (~2.5%–3.5% C0) | UDP Live; Core 0 @ 100 ms | Extended unplugged endurance with active GPS Nav |
+| **Power Saver — `5 FPS/UPS`** | **5.0 FPS** (~3%–5% C0) | **5.0 FPS** (~1.2%–1.8% C0) | UDP Live; Core 0 @ 200 ms | Maximum manual battery conservation |
+| **Parked Engine-OFF Deep Sleep (`>45s`)** | **5.0 FPS** (~2%–4% C0) | **5.0 FPS** (~1.0%–1.5% C0) | Worker @ 10 Hz (`100 ms`) | Auto-dims Bottom LCD; wakes on RPM>=50 or touch |
 
-### 3. Overhead with "All Options ON" (Worst-Case Stress Test)
-When operating in **Layout 8 (Full Satellite Map)** with **All 3-Tier Callout Triggers active**, **High-Contrast Accessibility Mode ON**, **All 7 Powertrain & Thermal Diagnostics running**, **SD Jukebox playing**, **Sound Synthesizer active**, and **Stereoscopic 3D Depth Slider at 100%**:
-- **Old 3DS Overhead:**
-  - Peak CPU Core 0 usage reaches **96% – 98%**.
-  - Dual-scene stereoscopic rendering for the top screen (Left Eye + Right Eye) with the high-contrast accessibility speech bubble, floating apex badges, and moving map tiles pushes total frame time to **20.4 ms** (~48–50 FPS; dropped frames occur during simultaneous speech bubble popups and rapid turn transitions).
-  - In standard 2D mode (3D slider down), frame time drops immediately to **15.1 ms**, delivering a smooth **58–60 FPS**.
-  - Acoustic chime synthesis and audio ducking remain glitch-free due to DSP hardware DMA buffers.
-  - **Recommended setting on Old 3DS:** Use standard 2D mode (3D slider down); High Contrast mode is fully usable in 2D with zero performance penalty.
-- **New 3DS Overhead:**
-  - Peak CPU Core 0 usage is **38% – 41%**.
-  - Peak frame time is **6.2 ms**, leaving **10.4 ms (63%) of surplus headroom**.
-  - The 804 MHz ARM11 cores and 2 MB L2 cache process all continuous braking distance kinematics, 3-tier callouts, and dual-eye stereoscopic rendering at a locked 60.0 FPS.
-- **Additional Incremental Headroom Modules (`dead_reckoning`, `battery_monitor`, `day_night_adapter`, `3D map camera`, `config_sync_server`):**
-  - Designed specifically to utilize a small fraction of the N3DS surplus headroom: scalar 2D Kalman fusion + IMU poll (`dead_reckoning`), 32-sample voltage ring scan (`battery_monitor`), 500 ms throttled `GSPLCD_GetBrightness` check + trig solar elevation (`day_night_adapter`), perspective trapezoidal coordinate transform (`map_3d_cam`), and `O_NONBLOCK` HTTP port 8080 polling (`config_sync_server`, default OFF). On Old 3DS, keeping Stereoscopic 3D and `map_3d_cam` OFF preserves comfortable 2D frame pacing.
+### 3. Subsystem Resource Impact Breakdown (Pro V2.5)
 
-### 4. Vehicle Statistics & Operational Telemetry
-- **CAN Ingest Throughput:** 50 UDP packets/sec (approx. 5.6 KB/sec).
-- **Audio Output:** Crystal clear 44.1 kHz 16-bit stereo through Jetta 3.5mm AUX jack with seamless 25% music ducking during turn callouts.
-- **Battery Life Impact (Vehicle Unplugged):**
-  - Old 3DS: **2.4 to 2.9 hours**.
-  - New 3DS: **3.2 to 3.7 hours**.
-- **Thermal Profile:** Fan-less passive dissipation remains completely stable during extended multi-hour highway navigation.
+| Component / Optimization | Frame Time / Overhead Savings | Memory / Storage Impact |
+| :--- | :--- | :--- |
+| **4.1 Static VRAM Dial Baking (`ui.c`)** | Replaces ~35 dial bezel/face/tick draws per gauge with **1 `C2D_DrawImageAt`** | +512 KB VRAM (`2x 256x256 GPU_RGBA8`), re-baked only on theme/scale edit |
+| **4.2 Core 1 Worker Thread (`worker_thread.c`)** | Removes blocking UDP `recvfrom`, 2048-sample synth fill & CSV writes off Core 0 | 32 KB Core 1 thread stack; `LightLock` handoff (`APT_SetAppCpuTimeLimit(30)`) |
+| **4.3 Bottom LCD Backlight Dim (`power_manager.c`)** | Saves bottom LCD LED draw (~30–40% display power when idle >= 8s in Power Saver) | Restores saved `GSPLCD_GetBrightness` level on touch/key/exit |
+| **4.4 Parked Deep Sleep (`5 FPS`, `>45s`)** | Drops Core 0 render/update loop to `200 ms` (5 FPS) and Core 1 worker to `100 ms` (10 Hz) | Zero stale UI; wakes within 1 frame on engine crank (`RPM>=50`), movement, or input |
+| **4.5 Debounced SD + Ring Blackbox (`trip_logger.c`)** | 1.5s SD write debounce eliminates tap stutter; 5Hz ring logs safely on Core 1 (OFF by def) | `256 x 40B` = 10 KB static ring buffer -> `trip_blackbox.csv` |
+| **DSP Sine LUT + `xorshift32` (`sound_synth.c`)** | Eliminates all `sinf()` & `rand()%2000` inside 2048-sample buffers (~4–6x faster DSP loop) | +4 KB `.bss` LUT (`s_sin_lut[1024]`) |
+| **Single-Clear `C2D_TextBuf` (`ui/nav/sl/env`)** | Removes ~50x/frame `C2D_TextBufClear` + `C2D_TextOptimize` rescans | `8192` UI glyphs + `1024` Nav glyphs |
+| **Haversine BBox + 5s Solar + 1s RTC + IMU Off** | Skips out-of-range camera trig, solar `asin/sin/cos`, `localtime()`, and IMU power | ~100 B state; 0.01 deg pre-filter |
+
+### 4. Operational Telemetry & Unplugged Battery Endurance (Estimated)
+- **CAN Ingest Throughput:** 50 UDP packets/sec (~5.6 KB/sec) received asynchronously on Core 1.
+- **Audio Output:** 44.1 kHz 16-bit stereo via 3.5mm AUX with channel-selective 25% Front-Left ducking during alerts.
+- **Unplugged 3DS Battery Life Projections:**
+  - **Normal 60 FPS:** **~2.7 – 3.2 hrs** (O3DS) | **~3.6 – 4.2 hrs** (N3DS).
+  - **Power Saver (`25 FPS/UPS` + Bottom LCD Dim + IMU/Synth OFF):** **~4.2 – 5.2 hrs** (O3DS) | **~5.5 – 6.8 hrs** (N3DS).
+  - **Power Saver (`5 FPS/UPS` or `Parked Deep Sleep`):** **~5.5 – 7.0+ hrs** depending on top screen brightness.
 
 ---
 
 ## 🤖 Porting to Your Own Vehicle (Copy-Paste AI Prompt for ESP32)
 
-Want to adapt **Pro V2.4 (`jetta_3ds_telemetry_pro_v2_4`)** to your own car? Copy the entire block below, fill in your vehicle details at the top, and paste it into any AI coding assistant to generate a matching Arduino `.ino` sketch for your ESP32 (`esp32_bridge/jetta_esp32_bridge.ino`).
+Want to adapt **Pro V2.5 (`jetta_3ds_telemetry_pro_v2_5`)** to your own car? Copy the entire block below, fill in your vehicle details at the top, and paste it into any AI coding assistant to generate a matching Arduino `.ino` sketch for your ESP32 (`esp32_bridge/jetta_esp32_bridge.ino`).
 
 ```text
-Write a complete, ready-to-compile Arduino ESP32 (.ino) sketch using ESP-IDF TWAI (`#include "driver/twai.h"`), `<WiFi.h>`, `<WiFiUdp.h>`, and `HardwareSerial` (UART2) that adapts the Nintendo 3DS Telemetry Pro V2.4 CAN + GPS Bridge to my specific vehicle.
+Write a complete, ready-to-compile Arduino ESP32 (.ino) sketch using ESP-IDF TWAI (`#include "driver/twai.h"`), `<WiFi.h>`, `<WiFiUdp.h>`, and `HardwareSerial` (UART2) that adapts the Nintendo 3DS Telemetry Pro V2.5 CAN + GPS Bridge to my specific vehicle.
 
 === MY VEHICLE DETAILS (FILL THIS IN) ===
 - Year / Make / Model: [e.g., 2017 Honda Civic Si / 2020 Subaru Outback / 2016 Ford Fiesta ST]

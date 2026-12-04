@@ -111,14 +111,13 @@ void speed_limit_update(float current_speed_mph, float gps_lat, float gps_lon) {
 static void draw_waze_text(float x, float y, float scale, u32 color, const char* str) {
     if (!s_waze_text_buf) return;
     C2D_Text text;
-    C2D_TextBufClear(s_waze_text_buf);
     C2D_TextParse(&text, s_waze_text_buf, str);
-    C2D_TextOptimize(&text);
     C2D_DrawText(&text, C2D_WithColor, x, y, 0.95f, scale, scale, color);
 }
 
 void speed_limit_render_badge(float x, float y, float scale, float current_speed_mph) {
     if (!g_speed_limit.enabled) return;
+    if (s_waze_text_buf) C2D_TextBufClear(s_waze_text_buf);
 
     float sign_w = 46.0f * scale;
     float sign_h = 58.0f * scale;

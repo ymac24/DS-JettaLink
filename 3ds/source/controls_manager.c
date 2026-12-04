@@ -11,11 +11,13 @@
 #include "day_night_adapter.h"
 #include "battery_monitor.h"
 #include "config_sync_server.h"
+#include "power_manager.h"
+#include "trip_logger.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define CONTROLS_CONFIG_PATH "sdmc:/3ds/jetta_telemetry_pro_v2_4/controls.cfg"
+#define CONTROLS_CONFIG_PATH "sdmc:/3ds/jetta_telemetry_pro_v2_5/controls.cfg"
 
 controls_state_t g_controls;
 static nav_verbosity_t s_last_unmuted_verbosity = NAV_VERBOSITY_DETAILED;
@@ -95,7 +97,10 @@ static const char* s_action_names[ACTION_COUNT] = {
     "[NAV] Toggle Auto-Zoom",
     "[UI] Toggle Auto D/N",
     "[NAV] Toggle Dead-Reck",
-    "[NET] Toggle Config Sync"
+    "[NET] Toggle Config Sync",
+    "[PWR] Toggle Power Saver",
+    "[PWR] Cycle FPS/UPS Cap",
+    "[LOG] Toggle Blackbox"
 };
 
 static const char* s_page_names[CTRL_MAX_PAGES] = {
@@ -108,7 +113,8 @@ static const char* s_page_names[CTRL_MAX_PAGES] = {
     "SCALE",
     "STYLES",
     "CONTROLS",
-    "QR SHARE"
+    "QR SHARE",
+    "POWER"
 };
 
 const char* controls_get_button_name(ctrl_button_id_t btn) {
@@ -194,6 +200,13 @@ void controls_reset_page_defaults(int page_idx) {
             g_controls.page_map[page_idx][CTRL_BTN_B] = ACTION_NONE;
             g_controls.page_map[page_idx][CTRL_BTN_X] = ACTION_TOGGLE_GRAVEL_GUI;
             g_controls.page_map[page_idx][CTRL_BTN_Y] = ACTION_ALERT_DISMISS;
+            break;
+
+        case TAB_POWER:
+            g_controls.page_map[page_idx][CTRL_BTN_A] = ACTION_TOGGLE_POWER_SAVER;
+            g_controls.page_map[page_idx][CTRL_BTN_B] = ACTION_ALERT_DISMISS;
+            g_controls.page_map[page_idx][CTRL_BTN_X] = ACTION_MUSIC_PLAY_PAUSE;
+            g_controls.page_map[page_idx][CTRL_BTN_Y] = ACTION_NAV_TOGGLE_MUTE;
             break;
 
         default:
@@ -420,6 +433,15 @@ void controls_execute_action(ctrl_action_id_t action) {
         case ACTION_TOGGLE_CONFIG_SYNC:
             config_sync_toggle();
             layout_save_to_sd();
+            break;
+        case ACTION_TOGGLE_POWER_SAVER:
+            power_saver_toggle();
+            break;
+        case ACTION_CYCLE_FPS_LIMIT:
+            power_cycle_fps_limit();
+            break;
+        case ACTION_TOGGLE_TRIP_LOGGER:
+            trip_logger_toggle();
             break;
         default:
             break;

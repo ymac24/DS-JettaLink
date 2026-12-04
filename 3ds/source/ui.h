@@ -22,6 +22,8 @@
 #include "battery_monitor.h"
 #include "day_night_adapter.h"
 #include "config_sync_server.h"
+#include "power_manager.h"
+#include "trip_logger.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -43,6 +45,7 @@ typedef enum {
     TAB_STYLES,
     TAB_CONTROLS,
     TAB_SHARE_QR,
+    TAB_POWER,
     TAB_COUNT
 } bottom_tab_t;
 
@@ -50,8 +53,14 @@ void ui_init(void);
 void ui_cleanup(void);
 
 // Render loops
+void ui_prepare_baked_dials(const theme_palette_t* pal, const layout_config_t* cfg);
 void ui_render_top_screen(gfxScreen_t screen, gfx3dSide_t side);
 void ui_render_bottom_screen(void);
+
+// First-boot Old/New 3DS Hardware Selector overlay
+void ui_render_hw_selector_top(void);
+void ui_render_hw_selector_bottom(void);
+void ui_handle_hw_selector_input(touchPosition touch, u32 kDown);
 
 // Touch & Key Input Handling
 void ui_handle_touch(touchPosition touch, u32 kDown);

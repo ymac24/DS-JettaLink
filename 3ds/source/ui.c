@@ -10,16 +10,117 @@
 static C2D_TextBuf s_text_buf;
 static bottom_tab_t s_active_tab = TAB_GAUGES;
 
+// 4.1 Static Dial Backdrop Baking Cache (2x 256x256 VRAM Textures: 0=RPM, 1=Speed)
+static C3D_Tex            s_dial_tex[2];
+static C3D_RenderTarget*  s_dial_rt[2] = { NULL, NULL };
+static Tex3DS_SubTexture  s_dial_subtex[2];
+static C2D_Image          s_dial_img[2];
+static bool               s_dial_baked_ready = false;
+static dashboard_theme_id_t s_dial_cached_theme = (dashboard_theme_id_t)-1;
+static float              s_dial_cached_scale = -1.0f;
+
+static const float s_tick_cos[11] = {
+    -0.70710678f, -0.95105652f, -0.98768834f, -0.80901699f, -0.45399050f,
+     0.00000000f,  0.45399050f,  0.80901699f,  0.98768834f,  0.95105652f,  0.70710678f
+};
+static const float s_tick_sin[11] = {
+     0.70710678f,  0.30901699f, -0.15643447f, -0.58778525f, -0.89100652f,
+    -1.00000000f, -0.89100652f, -0.58778525f, -0.15643447f,  0.30901699f,  0.70710678f
+};
+
+static void draw_dial_backdrop_geometry(float cx, float cy, float r, float scale,
+                                        float min_val, float max_val, float warn_val, float redline_val,
+                                        const theme_palette_t* pal) {
+    C2D_DrawCircleSolid(cx, cy, 0.1f, r + (5.0f * scale), pal->cluster_bezel);
+    C2D_DrawCircleSolid(cx, cy, 0.15f, r, pal->dial_face);
+    C2D_DrawCircleSolid(cx, cy, 0.2f, r - (4.0f * scale), pal->dial_glow);
+
+    for (int i = 0; i <= 10; i++) {
+        float frac = (float)i * 0.1f;
+        float r_inner = r - ((i % 2 == 0) ? (14.0f * scale) : (8.0f * scale));
+        float r_outer = r - (3.0f * scale);
+
+        float x1 = cx + s_tick_cos[i] * r_inner;
+        float y1 = cy + s_tick_sin[i] * r_inner;
+        float x2 = cx + s_tick_cos[i] * r_outer;
+        float y2 = cy + s_tick_sin[i] * r_outer;
+
+        float tick_val = min_val + (frac * (max_val - min_val));
+        u32 tick_col = (tick_val >= redline_val) ? pal->redline_color :
+                       ((tick_val >= warn_val) ? pal->warn_color :
+                       ((i % 2 == 0) ? pal->dial_tick_major : pal->dial_tick_minor));
+
+        C2D_DrawLine(x1, y1, tick_col, x2, y2, tick_col, 2.0f * scale, 0.25f);
+    }
+}
+
 void ui_init(void) {
-    s_text_buf = C2D_TextBufNew(4096);
+    s_text_buf = C2D_TextBufNew(8192);
     s_active_tab = TAB_GAUGES;
+
+    s_dial_baked_ready = true;
+    for (int i = 0; i < 2; i++) {
+        if (!C3D_TexInitVRAM(&s_dial_tex[i], 256, 256, GPU_RGBA8)) {
+            s_dial_baked_ready = false;
+            continue;
+        }
+        s_dial_rt[i] = C3D_RenderTargetCreateFromTex(&s_dial_tex[i], GPU_TEXFACE_2D, 0, -1);
+        if (!s_dial_rt[i]) {
+            s_dial_baked_ready = false;
+            continue;
+        }
+        s_dial_subtex[i].width  = 256;
+        s_dial_subtex[i].height = 256;
+        s_dial_subtex[i].left   = 0.0f;
+        s_dial_subtex[i].top    = 1.0f;
+        s_dial_subtex[i].right  = 1.0f;
+        s_dial_subtex[i].bottom = 0.0f;
+        s_dial_img[i].tex    = &s_dial_tex[i];
+        s_dial_img[i].subtex = &s_dial_subtex[i];
+    }
+    s_dial_cached_theme = (dashboard_theme_id_t)-1;
+    s_dial_cached_scale = -1.0f;
 }
 
 void ui_cleanup(void) {
+    for (int i = 0; i < 2; i++) {
+        if (s_dial_rt[i]) {
+            C3D_RenderTargetDelete(s_dial_rt[i]);
+            s_dial_rt[i] = NULL;
+        }
+        C3D_TexDelete(&s_dial_tex[i]);
+    }
+    s_dial_baked_ready = false;
+
     if (s_text_buf) {
         C2D_TextBufDelete(s_text_buf);
         s_text_buf = NULL;
     }
+}
+
+void ui_prepare_baked_dials(const theme_palette_t* pal, const layout_config_t* cfg) {
+    if (!s_dial_baked_ready || !pal || !cfg) return;
+
+    dashboard_theme_id_t cur_t = theme_get_current();
+    if (s_dial_cached_theme == cur_t && fabsf(s_dial_cached_scale - cfg->gauge_scale) < 0.005f) {
+        return; // Cached VRAM dial backdrops are still valid!
+    }
+
+    float r = 75.0f * cfg->gauge_scale;
+    float sc = cfg->gauge_scale;
+
+    // Bake Dial 0: RPM (0..7000, warn 5800, redline 6400)
+    C2D_TargetClear(s_dial_rt[0], C2D_Color32(0, 0, 0, 0));
+    C2D_SceneBegin(s_dial_rt[0]);
+    draw_dial_backdrop_geometry(128.0f, 128.0f, r, sc, 0.0f, 7000.0f, 5800.0f, 6400.0f, pal);
+
+    // Bake Dial 1: Speed (0..160, warn 85, redline 120)
+    C2D_TargetClear(s_dial_rt[1], C2D_Color32(0, 0, 0, 0));
+    C2D_SceneBegin(s_dial_rt[1]);
+    draw_dial_backdrop_geometry(128.0f, 128.0f, r, sc, 0.0f, 160.0f, 85.0f, 120.0f, pal);
+
+    s_dial_cached_theme = cur_t;
+    s_dial_cached_scale = cfg->gauge_scale;
 }
 
 bottom_tab_t ui_get_active_tab(void) {
@@ -39,17 +140,16 @@ static float stereo_layer_offset(gfx3dSide_t side, float slider, float depth_lay
 }
 
 static void draw_label(float x, float y, float z, float size, u32 color, const char* str) {
+    if (!s_text_buf || !str) return;
     layout_config_t* cfg = layout_get_current();
     float final_size = size * cfg->text_scale;
     C2D_Text text;
-    C2D_TextBufClear(s_text_buf);
     C2D_TextParse(&text, s_text_buf, str);
-    C2D_TextOptimize(&text);
     C2D_DrawText(&text, C2D_WithColor, x, y, z, final_size, final_size, color);
 }
 
 // -------------------------------------------------------------
-// Gauge Rendering Helper
+// Gauge Rendering Helper (Static VRAM Dial Cache + Dynamic Needle)
 // -------------------------------------------------------------
 static void draw_circular_gauge(float cx, float cy, float radius, float val, float min_val, float max_val,
                                 float warn_val, float redline_val, const char* title, const char* unit,
@@ -57,31 +157,16 @@ static void draw_circular_gauge(float cx, float cy, float radius, float val, flo
     float r = radius * scale;
     float bg_x = cx - parallax_offset * 1.5f;
 
-    C2D_DrawCircleSolid(bg_x, cy, 0.1f, r + (5.0f * scale), pal->cluster_bezel);
-    C2D_DrawCircleSolid(bg_x, cy, 0.15f, r, pal->dial_face);
-    C2D_DrawCircleSolid(bg_x, cy, 0.2f, r - (4.0f * scale), pal->dial_glow);
-
     float start_angle = 135.0f;
     float sweep_angle = 270.0f;
-    int num_ticks = 10;
 
-    for (int i = 0; i <= num_ticks; i++) {
-        float frac = (float)i / (float)num_ticks;
-        float rad = (start_angle + (frac * sweep_angle)) * DEG2RAD;
-        float r_inner = r - ((i % 2 == 0) ? (14.0f * scale) : (8.0f * scale));
-        float r_outer = r - (3.0f * scale);
-
-        float x1 = bg_x + cosf(rad) * r_inner;
-        float y1 = cy   + sinf(rad) * r_inner;
-        float x2 = bg_x + cosf(rad) * r_outer;
-        float y2 = cy   + sinf(rad) * r_outer;
-
-        float tick_val = min_val + (frac * (max_val - min_val));
-        u32 tick_col = (tick_val >= redline_val) ? pal->redline_color :
-                       ((tick_val >= warn_val) ? pal->warn_color :
-                       ((i % 2 == 0) ? pal->dial_tick_major : pal->dial_tick_minor));
-
-        C2D_DrawLine(x1, y1, tick_col, x2, y2, tick_col, 2.0f * scale, 0.25f);
+    int slot = (max_val > 1000.0f) ? 0 : 1;
+    if (s_dial_baked_ready && s_dial_cached_scale > 0.0f) {
+        float img_sc = r / (75.0f * s_dial_cached_scale);
+        C2D_DrawImageAt(s_dial_img[slot], bg_x - (128.0f * img_sc), cy - (128.0f * img_sc),
+                        0.15f, NULL, img_sc, img_sc);
+    } else {
+        draw_dial_backdrop_geometry(bg_x, cy, r, scale, min_val, max_val, warn_val, redline_val, pal);
     }
 
     float needle_x = cx + parallax_offset * 2.5f;
@@ -527,6 +612,7 @@ static void render_split_pane_module(split_pane_module_t mod, float x, float y, 
 // -------------------------------------------------------------
 void ui_render_top_screen(gfxScreen_t screen, gfx3dSide_t side) {
     (void)screen;
+    if (s_text_buf) C2D_TextBufClear(s_text_buf);
     const theme_palette_t* pal = theme_get_palette();
     layout_config_t* cfg = layout_get_current();
 
@@ -728,6 +814,16 @@ void ui_render_top_screen(gfxScreen_t screen, gfx3dSide_t side) {
         next_banner_y += 26.0f;
     }
 
+    // 6c. 1/4 Battery Auto-Prompt Banner (PTMU <= 25%)
+    if (g_power.low_battery_prompt_active) {
+        C2D_DrawRectSolid(40.0f + dx_fg, next_banner_y, 0.92f, 320.0f, 24.0f, C2D_Color32(215, 115, 10, 248));
+        char pwr_msg[72];
+        snprintf(pwr_msg, sizeof(pwr_msg), "LOW BATT (%d%%): ENABLE POWER SAVER? [A/B]%s",
+                 g_power.battery_pct_est, fl_tag);
+        draw_label(46.0f + dx_fg, next_banner_y + 4.0f, 0.95f, 0.30f, C2D_Color32(255, 255, 255, 255), pwr_msg);
+        next_banner_y += 26.0f;
+    }
+
     // 7. 09G Transmission Shift Flare Popup
     if (g_powertrain.shift_analyzer_enabled && g_powertrain.last_flare.warning_active) {
         C2D_DrawRectSolid(50.0f + dx_fg, 168.0f, 0.92f, 300.0f, 22.0f, C2D_Color32(225, 130, 10, 245));
@@ -783,10 +879,132 @@ void ui_render_top_screen(gfxScreen_t screen, gfx3dSide_t side) {
         draw_label(cx + 8.0f, cy + 16.0f, 0.96f, 0.40f, C2D_Color32(255, 255, 255, 255), callout->text);
     }
 
+    // 10b. Active Power Saver & Parked Deep Sleep HUD Status Pill
+    if (g_power.parked_deep_sleep_active) {
+        C2D_DrawRectSolid(6.0f + dx_fg, 4.0f, 0.96f, 134.0f, 13.0f, C2D_Color32(95, 55, 15, 235));
+        draw_label(10.0f + dx_fg, 5.0f, 0.97f, 0.24f, C2D_Color32(255, 220, 120, 255), "PARKED SLEEP: 5 FPS");
+    } else if (g_power.power_saver_active) {
+        C2D_DrawRectSolid(6.0f + dx_fg, 4.0f, 0.96f, 124.0f, 13.0f, C2D_Color32(15, 110, 55, 225));
+        char ps_tag[32];
+        snprintf(ps_tag, sizeof(ps_tag), "PWR %d%% (%s)", g_power.battery_pct_est, power_get_fps_limit_name());
+        draw_label(10.0f + dx_fg, 5.0f, 0.97f, 0.24f, C2D_Color32(180, 255, 200, 255), ps_tag);
+    }
+
     // 11. Night Anti-Glare Tint Veil (Adaptive LCD Brightness + Solar/Headlights)
     uint8_t dim_a = day_night_get_glare_dim_alpha();
     if (dim_a > 0) {
         C2D_DrawRectSolid(0, 0, 0.99f, 400, 240, C2D_Color32(14, 4, 4, dim_a));
+    }
+}
+
+// -------------------------------------------------------------
+// First-Boot Hardware Profile Selector (Old 3DS vs New 3DS)
+// -------------------------------------------------------------
+static hw_model_t s_hw_cursor = HW_MODEL_NEW_3DS;
+static bool       s_hw_cursor_init = false;
+
+void ui_render_hw_selector_top(void) {
+    if (s_text_buf) C2D_TextBufClear(s_text_buf);
+    if (!s_hw_cursor_init) {
+        s_hw_cursor = g_power.detected_new3ds ? HW_MODEL_NEW_3DS : HW_MODEL_OLD_3DS;
+        s_hw_cursor_init = true;
+    }
+
+    C2D_DrawRectSolid(0, 0, 0.0f, 400, 240, C2D_Color32(12, 16, 26, 255));
+    C2D_DrawRectSolid(0, 0, 0.1f, 400, 32.0f, C2D_Color32(20, 40, 80, 255));
+    draw_label(16, 8, 0.5f, 0.44f, C2D_Color32(255, 255, 255, 255), "VW JETTA 3DS PRO V2.5 - HARDWARE PROFILE");
+
+    char det_buf[80];
+    snprintf(det_buf, sizeof(det_buf), "Auto-Detected System: %s",
+             g_power.detected_new3ds ? "New 3DS / New 2DS XL (804 MHz Quad)" : "Old 3DS / 2DS (268 MHz Dual)");
+    draw_label(18, 42, 0.5f, 0.36f, C2D_Color32(0, 225, 255, 255), det_buf);
+
+    // Left Summary Card: Old 3DS (60FPS Optimization Profile)
+    u32 o_brd = (s_hw_cursor == HW_MODEL_OLD_3DS) ? C2D_Color32(255, 200, 30, 255) : C2D_Color32(55, 70, 95, 255);
+    C2D_DrawRectSolid(16, 70, 0.18f, 178, 126, o_brd);
+    C2D_DrawRectSolid(18, 72, 0.20f, 174, 122, C2D_Color32(22, 28, 42, 255));
+    draw_label(26, 78, 0.5f, 0.38f, C2D_Color32(255, 220, 80, 255), "OLD 3DS / 2DS (60FPS)");
+    draw_label(26, 102, 0.5f, 0.28f, C2D_Color32(220, 230, 245, 255), "- 2D Mode (Single Eye Render)");
+    draw_label(26, 118, 0.5f, 0.28f, C2D_Color32(220, 230, 245, 255), "- 3D Map, Mii & Synth OFF by def");
+    draw_label(26, 134, 0.5f, 0.28f, C2D_Color32(220, 230, 245, 255), "- Bottom Touch @ 30Hz Idle");
+    draw_label(26, 154, 0.5f, 0.28f, C2D_Color32(100, 245, 160, 255), "Keeps Nav, Callouts & FL Alerts");
+
+    // Right Summary Card: New 3DS (Full Spec Profile)
+    u32 n_brd = (s_hw_cursor == HW_MODEL_NEW_3DS) ? C2D_Color32(0, 220, 255, 255) : C2D_Color32(55, 70, 95, 255);
+    C2D_DrawRectSolid(206, 70, 0.18f, 178, 126, n_brd);
+    C2D_DrawRectSolid(208, 72, 0.20f, 174, 122, C2D_Color32(22, 28, 42, 255));
+    draw_label(216, 78, 0.5f, 0.38f, C2D_Color32(0, 225, 255, 255), "NEW 3DS / XL (FULL)");
+    draw_label(216, 102, 0.5f, 0.28f, C2D_Color32(220, 230, 245, 255), "- 804 MHz Clock + L2 Cache");
+    draw_label(216, 118, 0.5f, 0.28f, C2D_Color32(220, 230, 245, 255), "- Stereoscopic 3D Depth Enabled");
+    draw_label(216, 134, 0.5f, 0.28f, C2D_Color32(220, 230, 245, 255), "- Full 60FPS Mii, Synth & IMU");
+    draw_label(216, 154, 0.5f, 0.28f, C2D_Color32(100, 245, 160, 255), "Switchable anytime in PWR tab");
+
+    draw_label(20, 210, 0.5f, 0.32f, C2D_Color32(180, 195, 215, 255),
+               "Tap a hardware card on bottom screen, or D-Pad + (A).");
+}
+
+void ui_render_hw_selector_bottom(void) {
+    if (s_text_buf) C2D_TextBufClear(s_text_buf);
+    if (!s_hw_cursor_init) {
+        s_hw_cursor = g_power.detected_new3ds ? HW_MODEL_NEW_3DS : HW_MODEL_OLD_3DS;
+        s_hw_cursor_init = true;
+    }
+
+    C2D_DrawRectSolid(0, 0, 0.0f, 320, 240, C2D_Color32(16, 20, 30, 255));
+    draw_label(14, 14, 0.5f, 0.40f, C2D_Color32(255, 255, 255, 255), "SELECT 3DS HARDWARE MODEL:");
+
+    // Old 3DS Touch Button (X=10, Y=48, W=145, H=118)
+    bool o_sel = (s_hw_cursor == HW_MODEL_OLD_3DS);
+    C2D_DrawRectSolid(10, 48, 0.18f, 145, 118, o_sel ? C2D_Color32(220, 145, 20, 255) : C2D_Color32(45, 55, 75, 255));
+    C2D_DrawRectSolid(13, 51, 0.20f, 139, 112, o_sel ? C2D_Color32(70, 45, 12, 255) : C2D_Color32(28, 35, 50, 255));
+    draw_label(24, 64, 0.5f, 0.42f, C2D_Color32(255, 255, 255, 255), "OLD 3DS / 2DS");
+    draw_label(24, 92, 0.5f, 0.30f, C2D_Color32(255, 215, 100, 255), "Target: 60 FPS Opt");
+    draw_label(24, 112, 0.5f, 0.26f, C2D_Color32(200, 215, 235, 255), "Saves GPU/CPU Budget");
+    if (!g_power.detected_new3ds) {
+        draw_label(24, 138, 0.5f, 0.28f, C2D_Color32(100, 255, 150, 255), "[DETECTED]");
+    }
+
+    // New 3DS Touch Button (X=165, Y=48, W=145, H=118)
+    bool n_sel = (s_hw_cursor == HW_MODEL_NEW_3DS);
+    C2D_DrawRectSolid(165, 48, 0.18f, 145, 118, n_sel ? C2D_Color32(0, 180, 235, 255) : C2D_Color32(45, 55, 75, 255));
+    C2D_DrawRectSolid(168, 51, 0.20f, 139, 112, n_sel ? C2D_Color32(15, 55, 85, 255) : C2D_Color32(28, 35, 50, 255));
+    draw_label(180, 64, 0.5f, 0.42f, C2D_Color32(255, 255, 255, 255), "NEW 3DS / XL");
+    draw_label(180, 92, 0.5f, 0.30f, C2D_Color32(120, 235, 255, 255), "Full Features Enabled");
+    draw_label(180, 112, 0.5f, 0.26f, C2D_Color32(200, 215, 235, 255), "804MHz + 3D Depth");
+    if (g_power.detected_new3ds) {
+        draw_label(180, 138, 0.5f, 0.28f, C2D_Color32(100, 255, 150, 255), "[DETECTED]");
+    }
+
+    // Launch Confirm Bar (X=14, Y=182, W=292, H=40)
+    C2D_DrawRectSolid(14, 182, 0.20f, 292, 40, C2D_Color32(25, 145, 85, 255));
+    draw_label(48, 193, 0.5f, 0.40f, C2D_Color32(255, 255, 255, 255),
+               (s_hw_cursor == HW_MODEL_OLD_3DS) ? "LAUNCH AS OLD 3DS (A)" : "LAUNCH AS NEW 3DS (A)");
+}
+
+void ui_handle_hw_selector_input(touchPosition touch, u32 kDown) {
+    if (!s_hw_cursor_init) {
+        s_hw_cursor = g_power.detected_new3ds ? HW_MODEL_NEW_3DS : HW_MODEL_OLD_3DS;
+        s_hw_cursor_init = true;
+    }
+
+    if (kDown & (KEY_DLEFT | KEY_DRIGHT)) {
+        s_hw_cursor = (s_hw_cursor == HW_MODEL_OLD_3DS) ? HW_MODEL_NEW_3DS : HW_MODEL_OLD_3DS;
+    }
+    if (kDown & KEY_A) {
+        power_select_hw_model(s_hw_cursor);
+        return;
+    }
+
+    if (kDown & KEY_TOUCH) {
+        if (touch.py >= 48 && touch.py <= 166) {
+            if (touch.px < 160) {
+                power_select_hw_model(HW_MODEL_OLD_3DS);
+            } else {
+                power_select_hw_model(HW_MODEL_NEW_3DS);
+            }
+        } else if (touch.py >= 180 && touch.py <= 224) {
+            power_select_hw_model(s_hw_cursor);
+        }
     }
 }
 
@@ -904,6 +1122,7 @@ static void render_gravel_gui_bottom(const theme_palette_t* pal, layout_config_t
 // Bottom Screen Master Render Loop (Pro V2.4)
 // -------------------------------------------------------------
 void ui_render_bottom_screen(void) {
+    if (s_text_buf) C2D_TextBufClear(s_text_buf);
     if (qr_manager_get_state() != QR_VIEW_NONE) {
         qr_manager_render_bottom_screen();
         return;
@@ -914,24 +1133,50 @@ void ui_render_bottom_screen(void) {
 
     C2D_DrawRectSolid(0, 0, 0.0f, 320, 240, C2D_Color32(18, 22, 30, 255));
 
+    // Automatic 1/4 Battery Prompt Modal (<= 25% remaining)
+    if (g_power.low_battery_prompt_active) {
+        C2D_DrawRectSolid(10, 14, 0.2f, 300, 212, C2D_Color32(25, 32, 46, 255));
+        C2D_DrawRectSolid(10, 14, 0.25f, 300, 26, C2D_Color32(205, 105, 15, 255));
+        draw_label(18, 20, 0.5f, 0.36f, C2D_Color32(255, 255, 255, 255), "LOW BATTERY ALERT (<= 1/4 LEFT)");
+
+        char lbm_s[48];
+        snprintf(lbm_s, sizeof(lbm_s), "3DS Battery Remaining: ~%d%% (Discharging)", g_power.battery_pct_est);
+        draw_label(18, 48, 0.5f, 0.32f, C2D_Color32(255, 220, 80, 255), lbm_s);
+
+        draw_label(18, 70, 0.5f, 0.28f, C2D_Color32(220, 235, 250, 255), "Enable Persistent Power Saver Mode?");
+        draw_label(18, 86, 0.5f, 0.26f, C2D_Color32(160, 245, 190, 255), "KEEPS: Navigation, Turn Callouts, Cameras & Speed");
+        draw_label(18, 102, 0.5f, 0.26f, C2D_Color32(200, 210, 225, 255), "PAUSES: BG Diags, 3D Depth, Mii, Synth & IMU");
+        draw_label(18, 118, 0.5f, 0.25f, C2D_Color32(180, 200, 230, 255), "(1-Tap Power Saver OFF reverts all settings back)");
+
+        C2D_DrawRectSolid(14, 140, 0.25f, 140, 56, C2D_Color32(20, 145, 75, 255));
+        draw_label(26, 158, 0.5f, 0.36f, C2D_Color32(255, 255, 255, 255), "ENABLE (A)");
+
+        C2D_DrawRectSolid(166, 140, 0.25f, 140, 56, C2D_Color32(130, 45, 45, 255));
+        draw_label(186, 158, 0.5f, 0.36f, C2D_Color32(255, 255, 255, 255), "DISMISS (B)");
+        return;
+    }
+
     // D.2 Oversized Gravel GUI Option
     if (cfg->gravel_gui_enabled) {
         render_gravel_gui_bottom(pal, cfg);
         return;
     }
 
-    // 10 Navigation Tabs across top of bottom screen
+    // 11 Navigation Tabs across top of bottom screen
     const char* tab_names[TAB_COUNT] = {
-        "GAUG", "NAV", "AUD", "SAFE", "MII", "SVC", "SCL", "STY", "CTRL", "QR"
+        "GAUG", "NAV", "AUD", "SAFE", "MII", "SVC", "SCL", "STY", "CTRL", "QR", "PWR"
     };
     float tab_w = 320.0f / (float)TAB_COUNT;
 
     for (int i = 0; i < TAB_COUNT; i++) {
         float tx = i * tab_w;
         u32 tab_bg = (i == (int)s_active_tab) ? C2D_Color32(45, 55, 75, 255) : C2D_Color32(25, 30, 42, 255);
+        if (i == TAB_POWER && g_power.power_saver_active) {
+            tab_bg = (i == (int)s_active_tab) ? C2D_Color32(25, 135, 75, 255) : C2D_Color32(18, 90, 50, 255);
+        }
         C2D_DrawRectSolid(tx, 0, 0.2f, tab_w - 1.0f, 26.0f, tab_bg);
         u32 text_col = (i == (int)s_active_tab) ? C2D_Color32(255, 255, 255, 255) : C2D_Color32(140, 150, 170, 255);
-        draw_label(tx + 2.0f, 7.0f, 0.5f, 0.26f, text_col, tab_names[i]);
+        draw_label(tx + 2.0f, 7.0f, 0.5f, 0.23f, text_col, tab_names[i]);
     }
 
     switch (s_active_tab) {
@@ -1508,6 +1753,64 @@ void ui_render_bottom_screen(void) {
             break;
         }
 
+        // TAB 10: PERSISTENT POWER SAVER & HARDWARE PROFILE MENU (Pro V2.5)
+        case TAB_POWER: {
+            char p_hdr[64];
+            snprintf(p_hdr, sizeof(p_hdr), "3DS BATT: %d%% %s | %s",
+                     g_power.battery_pct_est, g_power.ac_charging ? "(CHG)" : "(DISCH)",
+                     g_power.parked_deep_sleep_active ? "PARKED 5FPS" :
+                     (g_power.power_saver_active ? "SAVING MODE" : "FULL MODE"));
+            draw_label(10, 29, 0.5f, 0.29f, C2D_Color32(255, 225, 100, 255), p_hdr);
+
+            // Master Single-Button Toggle (Y=44, H=26) - Snapshot / Revert All
+            u32 master_col = g_power.power_saver_active ? C2D_Color32(20, 150, 75, 255) : C2D_Color32(35, 95, 165, 255);
+            C2D_DrawRectSolid(10, 44, 0.2f, 300, 26.0f, master_col);
+            draw_label(18, 50, 0.5f, 0.33f, C2D_Color32(255, 255, 255, 255),
+                       g_power.power_saver_active ? "POWER SAVER: ON  [TAP: REVERT ALL]" : "POWER SAVER: OFF [TAP: ACTIVATE]");
+
+            // Frame Rate / Update Rate Limiter Row (Y=74, H=24): 5, 10, 25, 50, Unlimited
+            u32 fps_col = (power_get_fps_limit() != PWR_FPS_UNLIMITED) ? C2D_Color32(180, 105, 15, 255) : C2D_Color32(45, 65, 95, 255);
+            C2D_DrawRectSolid(10, 74, 0.2f, 300, 24.0f, fps_col);
+            char fps_buf[64];
+            snprintf(fps_buf, sizeof(fps_buf), "FPS/UPS Limit: %s [5/10/25/50/UNLIM]", power_get_fps_limit_name());
+            draw_label(16, 79, 0.5f, 0.28f, C2D_Color32(255, 255, 255, 255), fps_buf);
+
+            // 8 Customizable Policy Toggles (2 cols x 4 rows, Y=102..187)
+            const char* pol_short[PWR_POLICY_COUNT] = {
+                "BG Diags OFF",
+                "3D & Mii OFF",
+                "Eng Synth OFF",
+                "3DS IMU OFF",
+                "Dim Btm LCD",
+                "Parked 5FPS",
+                "Btm 30Hz Idle",
+                "1/4 Batt Prompt"
+            };
+            for (int i = 0; i < PWR_POLICY_COUNT; i++) {
+                int col = i % 2;
+                int row = i / 2;
+                float bx = 10.0f + (col * 154.0f);
+                float by = 102.0f + (row * 22.0f);
+                bool on = power_get_policy_flag(i);
+                u32 bcol = on ? C2D_Color32(0, 125, 115, 255) : C2D_Color32(45, 50, 62, 255);
+                C2D_DrawRectSolid(bx, by, 0.2f, 146.0f, 19.0f, bcol);
+                char btxt[32];
+                snprintf(btxt, sizeof(btxt), "%s: %s", pol_short[i], on ? "ON" : "OFF");
+                draw_label(bx + 6.0f, by + 3.0f, 0.5f, 0.24f, C2D_Color32(255, 255, 255, 255), btxt);
+            }
+
+            // Bottom Row (Y=192, H=24): Hardware Model Switch (Left) + Ring-Buffered Trip Logger (Right)
+            u32 hw_c = (g_power.hw_model == HW_MODEL_OLD_3DS) ? C2D_Color32(195, 120, 15, 255) : C2D_Color32(30, 115, 185, 255);
+            C2D_DrawRectSolid(10, 192, 0.2f, 146, 24.0f, hw_c);
+            draw_label(15, 198, 0.5f, 0.25f, C2D_Color32(255, 255, 255, 255),
+                       (g_power.hw_model == HW_MODEL_OLD_3DS) ? "HW: OLD 3DS (60FPS)" : "HW: NEW 3DS (FULL)");
+
+            u32 log_c = trip_logger_is_enabled() ? C2D_Color32(0, 140, 85, 255) : C2D_Color32(45, 50, 65, 255);
+            C2D_DrawRectSolid(164, 192, 0.2f, 146, 24.0f, log_c);
+            draw_label(170, 198, 0.5f, 0.25f, C2D_Color32(255, 255, 255, 255), g_trip_logger.status_str);
+            break;
+        }
+
         default:
             break;
     }
@@ -1609,6 +1912,18 @@ void ui_handle_touch(touchPosition touch, u32 kDown) {
     // Tap anywhere to close active QR code display or scanner
     if (qr_manager_get_state() != QR_VIEW_NONE) {
         qr_manager_close();
+        return;
+    }
+
+    // Handle 1/4 Battery Auto-Prompt Modal before normal tabs
+    if (g_power.low_battery_prompt_active) {
+        if (touch.py >= 140 && touch.py <= 198) {
+            if (touch.px < 160) {
+                power_prompt_accept();
+            } else {
+                power_prompt_dismiss();
+            }
+        }
         return;
     }
 
@@ -1822,14 +2137,14 @@ void ui_handle_touch(touchPosition touch, u32 kDown) {
                         else if (i == 2) layout_adjust_text_scale(-0.05f);
                         else if (i == 3) layout_adjust_model_scale(-0.05f);
                         else if (i == 4) layout_adjust_shift_scale(-0.05f);
-                        layout_save_to_sd();
+                        layout_request_save_debounced();
                     } else if (touch.px >= 240 && touch.px <= 280) {
                         if (i == 0) layout_adjust_gauge_scale(+0.05f);
                         else if (i == 1) cfg->tile_scale += 0.05f;
                         else if (i == 2) layout_adjust_text_scale(+0.05f);
                         else if (i == 3) layout_adjust_model_scale(+0.05f);
                         else if (i == 4) layout_adjust_shift_scale(+0.05f);
-                        layout_save_to_sd();
+                        layout_request_save_debounced();
                     }
                 }
             }
@@ -1840,7 +2155,7 @@ void ui_handle_touch(touchPosition touch, u32 kDown) {
                 } else {
                     layout_cycle_split_right();
                 }
-                layout_save_to_sd();
+                layout_request_save_debounced();
             }
             break;
 
@@ -1851,7 +2166,7 @@ void ui_handle_touch(touchPosition touch, u32 kDown) {
                 int idx = row * 2 + col;
                 if (idx >= 0 && idx < THEME_COUNT) {
                     theme_set((dashboard_theme_id_t)idx);
-                    layout_save_to_sd();
+                    layout_request_save_debounced();
                 }
             } else if (touch.py >= 166 && touch.py <= 192) {
                 if (touch.px < 109) {
@@ -1925,7 +2240,7 @@ void ui_handle_touch(touchPosition touch, u32 kDown) {
             if (touch.py >= 50 && touch.py <= 82) {
                 qr_manager_show_current_layout();
             } else if (touch.py >= 84 && touch.py <= 116) {
-                qr_manager_import_from_file("sdmc:/3ds/jetta_telemetry_pro_v2_4/import_qr.txt");
+                qr_manager_import_from_file("sdmc:/3ds/jetta_telemetry_pro_v2_5/import_qr.txt");
             } else if (touch.py >= 118 && touch.py <= 150) {
                 qr_manager_start_scanner();
             } else if (touch.py >= 168 && touch.py <= 198) {
@@ -1938,11 +2253,43 @@ void ui_handle_touch(touchPosition touch, u32 kDown) {
             }
             break;
 
+        case TAB_POWER:
+            if (touch.py >= 44 && touch.py <= 71) {
+                power_saver_toggle();
+            } else if (touch.py >= 72 && touch.py <= 99) {
+                power_cycle_fps_limit();
+            } else if (touch.py >= 102 && touch.py <= 188) {
+                int col = (touch.px < 160) ? 0 : 1;
+                int row = (touch.py - 102) / 22;
+                int idx = row * 2 + col;
+                if (idx >= 0 && idx < PWR_POLICY_COUNT) {
+                    power_toggle_policy(idx);
+                }
+            } else if (touch.py >= 190 && touch.py <= 218) {
+                if (touch.px < 160) {
+                    hw_model_t next_hw = (g_power.hw_model == HW_MODEL_OLD_3DS) ? HW_MODEL_NEW_3DS : HW_MODEL_OLD_3DS;
+                    power_select_hw_model(next_hw);
+                } else {
+                    trip_logger_toggle();
+                }
+            }
+            break;
+
         default:
             break;
     }
 }
 
 void ui_handle_keys(u32 kDown, u32 kHeld) {
+    if (g_power.low_battery_prompt_active) {
+        if (kDown & KEY_A) {
+            power_prompt_accept();
+            return;
+        }
+        if (kDown & KEY_B) {
+            power_prompt_dismiss();
+            return;
+        }
+    }
     controls_handle_keys((int)s_active_tab, kDown, kHeld);
 }

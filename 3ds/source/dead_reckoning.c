@@ -42,17 +42,28 @@ void dead_reckoning_init(void) {
 }
 
 void dead_reckoning_cleanup(void) {
-    HIDUSER_DisableGyroscope();
-    HIDUSER_DisableAccelerometer();
-    g_dead_reckoning.imu_initialized = false;
-}
-
-void dead_reckoning_toggle(void) {
-    g_dead_reckoning.enabled = !g_dead_reckoning.enabled;
+    if (g_dead_reckoning.imu_initialized) {
+        HIDUSER_DisableGyroscope();
+        HIDUSER_DisableAccelerometer();
+        g_dead_reckoning.imu_initialized = false;
+    }
 }
 
 void dead_reckoning_set_enabled(bool enabled) {
     g_dead_reckoning.enabled = enabled;
+    if (!enabled && g_dead_reckoning.imu_initialized) {
+        HIDUSER_DisableGyroscope();
+        HIDUSER_DisableAccelerometer();
+        g_dead_reckoning.imu_initialized = false;
+    } else if (enabled && !g_dead_reckoning.imu_initialized) {
+        Result rc_acc = HIDUSER_EnableAccelerometer();
+        Result rc_gyr = HIDUSER_EnableGyroscope();
+        g_dead_reckoning.imu_initialized = (R_SUCCEEDED(rc_acc) && R_SUCCEEDED(rc_gyr));
+    }
+}
+
+void dead_reckoning_toggle(void) {
+    dead_reckoning_set_enabled(!g_dead_reckoning.enabled);
 }
 
 bool dead_reckoning_is_enabled(void) {

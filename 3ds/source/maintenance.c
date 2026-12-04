@@ -5,8 +5,8 @@
 
 maintenance_state_t g_maintenance;
 
-#define DEFAULT_SERVICE_FILE "sdmc:/3ds/jetta_telemetry_pro_v2_4/service.cfg"
-#define DEFAULT_LOG_FILE     "sdmc:/3ds/jetta_telemetry_pro_v2_4/service_history.log"
+#define DEFAULT_SERVICE_FILE "sdmc:/3ds/jetta_telemetry_pro_v2_5/service.cfg"
+#define DEFAULT_LOG_FILE     "sdmc:/3ds/jetta_telemetry_pro_v2_5/service_history.log"
 
 void maintenance_init(void) {
     memset(&g_maintenance, 0, sizeof(maintenance_state_t));

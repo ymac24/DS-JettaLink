@@ -1,25 +1,25 @@
 #---------------------------------------------------------------------------------
-# 2013 VW Jetta SE 3DS Live Telemetry, Sat-Nav & Jukebox (Pro V2.4)
+# 2013 VW Jetta SE 3DS Live Telemetry, Sat-Nav & Jukebox (Pro V2.5 - Optimization)
 # Uses devkitARM, libctru, citro2d, citro3d
 #---------------------------------------------------------------------------------
 
-TARGET      := jetta_telemetry_pro_v2_4
-APP_TITLE   := VW Jetta 3DS Pro V2.4
+TARGET      := jetta_telemetry_pro_v2_5
+APP_TITLE   := VW Jetta 3DS Pro V2.5
 APP_AUTHOR  := Antigravity
-APP_DESC    := Deep CAN, Sat-Nav, Synth, Radar, Mii Co-Pilot & Maintenance for Jetta 2.5L
+APP_DESC    := Optimized 60FPS Deep CAN, Sat-Nav, Power Saver & Diagnostics for Jetta 2.5L
 
 BUILD       := build
 SOURCES     := source
 INCLUDES    := include $(SOURCES)
 
 ARCH        := -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft
-CFLAGS      := -g -Wall -O2 -mword-relocations \
+CFLAGS      := -g -Wall -O3 -ffunction-sections -fdata-sections -mword-relocations \
                -fomit-frame-pointer -ffast-math \
                $(ARCH)
 
 CXXFLAGS    := $(CFLAGS) -fno-rtti -fno-exceptions -std=gnu++17
 ASFLAGS     := -g $(ARCH)
-LDFLAGS     := -specs=3dsx.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map)
+LDFLAGS     := -specs=3dsx.specs -g $(ARCH) -Wl,--gc-sections -Wl,-Map,$(notdir $*.map)
 
 LIBS        := -lcitro2d -lcitro3d -lctru -lm
 
