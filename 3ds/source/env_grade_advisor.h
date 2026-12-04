@@ -48,12 +48,22 @@ typedef struct {
     char suggested_gear_str[8];
     bool gear_advisory_active;
     char gear_advisory_reason[64];
+
+    // Pro V3.1 Live Weather & Road-Freeze Fusion (Open-Meteo via ESP32, OFF by default)
+    bool    live_weather_valid;
+    float   wx_temp_c;
+    float   wx_precip_mm;
+    uint8_t wx_wmo_code;
+    float   wx_wind_kmh;
+    bool    wx_freezing_precip;
+    char    wx_summary_str[48];
 } env_grade_state_t;
 
 void env_grade_init(void);
 void env_grade_cleanup(void);
 void env_grade_update(float ambient_c, float baro_kpa, float gps_alt_m, float speed_mph,
                       vag_gear_t current_gear, float rotor_temp_f, float brake_bar, float dt_sec);
+void env_grade_set_live_weather(bool valid, float temp_c, float precip_mm, uint8_t wmo_code, float wind_kmh);
 
 void env_toggle_black_ice(void);
 void env_set_black_ice_enabled(bool enabled);

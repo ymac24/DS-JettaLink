@@ -162,7 +162,7 @@ static void handle_http_client(int client_fd) {
             send_http_response(client_fd, "500 Internal Server Error", "text/plain", "Export failed");
         }
     } else if (strncmp(req, "GET /controls", 13) == 0) {
-        FILE* f = fopen("sdmc:/3ds/jetta_telemetry_pro_v3_0/controls.cfg", "r");
+        FILE* f = fopen("sdmc:/3ds/jetta_telemetry_pro_v3_1/controls.cfg", "r");
         if (f) {
             char buf[3072];
             size_t rd = fread(buf, 1, sizeof(buf) - 1, f);
@@ -190,7 +190,8 @@ static void handle_http_client(int client_fd) {
                  (unsigned long)g_config_sync.requests_served);
         send_http_response(client_fd, "200 OK", "application/json", json);
     } else if (strncmp(req, "GET /import?qr=", 15) == 0 || strncmp(req, "POST /import", 12) == 0) {
-        char* payload = strstr(req, "VW30");
+        char* payload = strstr(req, "VW31");
+        if (!payload) payload = strstr(req, "VW30");
         if (!payload) payload = strstr(req, "VW25");
         if (!payload) payload = strstr(req, "VW24");
         if (!payload) payload = strstr(req, "VW23");
@@ -219,7 +220,7 @@ static void handle_http_client(int client_fd) {
         snprintf(html, sizeof(html),
                  "<!DOCTYPE html><html><head><title>Jetta 3DS Config Sync</title></head>"
                  "<body style='font-family:sans-serif;background:#101520;color:#fff;padding:16px'>"
-                 "<h2>VW Jetta 3DS Pro V3.0 Config Sync</h2>"
+                 "<h2>VW Jetta 3DS Pro V3.1 Config Sync</h2>"
                  "<p><a href='/config' style='color:#4cf'>/config</a> | "
                  "<a href='/controls' style='color:#4cf'>/controls</a> | "
                  "<a href='/status.json' style='color:#4cf'>/status.json</a></p>"

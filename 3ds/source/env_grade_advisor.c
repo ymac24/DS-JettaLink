@@ -125,6 +125,35 @@ void env_dismiss_alerts(void) {
     g_env_grade.ice_alert_dismissed = true;
 }
 
+void env_grade_set_live_weather(bool valid, float temp_c, float precip_mm, uint8_t wmo_code, float wind_kmh) {
+    g_env_grade.live_weather_valid = valid;
+    if (!valid) {
+        g_env_grade.wx_freezing_precip = false;
+        strncpy(g_env_grade.wx_summary_str, "WX: OFF", sizeof(g_env_grade.wx_summary_str) - 1);
+        return;
+    }
+    g_env_grade.wx_temp_c    = temp_c;
+    g_env_grade.wx_precip_mm = precip_mm;
+    g_env_grade.wx_wmo_code  = wmo_code;
+    g_env_grade.wx_wind_kmh  = wind_kmh;
+
+    // WMO freezing drizzle/rain/snow codes (56,57,66,67,71..77,85,86) or precip near freezing
+    bool is_frz_code = (wmo_code == 56 || wmo_code == 57 || wmo_code == 66 || wmo_code == 67 ||
+                        (wmo_code >= 71 && wmo_code <= 77) || wmo_code == 85 || wmo_code == 86);
+    g_env_grade.wx_freezing_precip = is_frz_code || (precip_mm > 0.05f && temp_c <= 2.5f);
+
+    const char* cond = "CLEAR";
+    if (is_frz_code) cond = "ICE/SNOW";
+    else if (precip_mm > 0.1f || (wmo_code >= 51 && wmo_code <= 65) || (wmo_code >= 80 && wmo_code <= 82)) cond = "RAIN";
+    else if (wmo_code >= 45 && wmo_code <= 48) cond = "FOG";
+    else if (wmo_code >= 1 && wmo_code <= 3) cond = "CLOUDY";
+
+    float temp_f = (temp_c * 1.8f) + 32.0f;
+    float wind_mph = wind_kmh * 0.621371f;
+    snprintf(g_env_grade.wx_summary_str, sizeof(g_env_grade.wx_summary_str),
+             "WX: %s %.0fF | WND %.0fMPH", cond, temp_f, wind_mph);
+}
+
 void env_grade_update(float ambient_c, float baro_kpa, float gps_alt_m, float speed_mph,
                       vag_gear_t current_gear, float rotor_temp_f, float brake_bar, float dt_sec) {
     if (dt_sec <= 0.0f || dt_sec > 0.5f) dt_sec = 0.02f;
@@ -192,7 +221,7 @@ void env_grade_update(float ambient_c, float baro_kpa, float gps_alt_m, float sp
     // C.1 Barometric & Ambient Road Black Ice Warning
     // -------------------------------------------------------------------------
     if (g_env_grade.black_ice_enabled) {
-        if (ambient_f > 39.0f) {
+        if (ambient_f > 39.0f && !g_env_grade.wx_freezing_precip) {
             // Clear warning with 2F hysteresis above 37F threshold
             g_env_grade.ice_risk = ICE_RISK_NONE;
             g_env_grade.ice_warning_active = false;
@@ -201,15 +230,18 @@ void env_grade_update(float ambient_c, float baro_kpa, float gps_alt_m, float sp
             s_prev_ice_alert_audible = false;
             snprintf(g_env_grade.ice_status_str, sizeof(g_env_grade.ice_status_str),
                      "Surface Dry (%.1fF | %.1f kPa)", ambient_f, baro_kpa);
-        } else if (ambient_f <= 37.0f) {
+        } else if (ambient_f <= 37.0f || g_env_grade.wx_freezing_precip) {
             g_env_grade.ice_warning_active = true;
             g_env_grade.ice_risk = ICE_RISK_WATCH;
             g_env_grade.bridge_or_pass_alert = false;
 
-            if (ambient_f <= 34.0f || baro_kpa < 100.5f || g_env_grade.baro_delta_kpa < -0.15f) {
+            if (ambient_f <= 34.0f || baro_kpa < 100.5f || g_env_grade.baro_delta_kpa < -0.15f ||
+                (g_env_grade.live_weather_valid && g_env_grade.wx_precip_mm > 0.05f) ||
+                g_env_grade.wx_freezing_precip) {
                 g_env_grade.ice_risk = ICE_RISK_WARNING;
             }
-            if (gps_alt_m >= 900.0f || (fabsf(g_env_grade.elev_delta_m) > 8.0f && speed_mph > 25.0f)) {
+            if (gps_alt_m >= 900.0f || (fabsf(g_env_grade.elev_delta_m) > 8.0f && speed_mph > 25.0f) ||
+                g_env_grade.wx_freezing_precip) {
                 g_env_grade.ice_risk = ICE_RISK_BRIDGE_SEVERE;
                 g_env_grade.bridge_or_pass_alert = true;
             }

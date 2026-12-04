@@ -635,7 +635,24 @@ void ui_render_top_screen(gfxScreen_t screen, gfx3dSide_t side) {
     float dx_fg  = stereo_layer_offset(side, slider, STEREO_DEPTH_FG_POPOUT, depth_on);
     float parallax = dx_mid + (dx_bg * 0.5f);
 
-    switch (cfg->style) {
+    // Pro V3.1 #3 Auto-Reverse Trajectory HUD (Overrides main layout while in GEAR_REVERSE)
+    if (reverse_hud_is_active()) {
+        reverse_hud_render_top(pal);
+    }
+    // Pro V3.1 #4 One-Tap Stealth Night Blackout Mode (Pure #000000 + Dim Crimson Speedo & Gear)
+    else if (day_night_is_stealth_enabled()) {
+        C2D_DrawRectSolid(0, 0, 0.05f, 400, 240, C2D_Color32(0, 0, 0, 255));
+        float spd = telemetry_get_value(PID_VEHICLE_SPEED, cfg->units);
+        char sp_s[16], gr_s[32];
+        snprintf(sp_s, sizeof(sp_s), "%.0f", spd);
+        snprintf(gr_s, sizeof(gr_s), "%s  |  GEAR %s",
+                 telemetry_get_unit(PID_VEHICLE_SPEED, cfg->units),
+                 telemetry_get_gear_string((vag_gear_t)(int)g_telemetry.values[PID_CURRENT_GEAR]));
+        draw_label(135.0f, 52.0f, 0.5f, 2.20f, C2D_Color32(190, 28, 28, 255), sp_s);
+        draw_label(125.0f, 154.0f, 0.5f, 0.52f, C2D_Color32(130, 30, 30, 255), gr_s);
+        draw_label(10.0f, 222.0f, 0.5f, 0.26f, C2D_Color32(85, 22, 22, 255),
+                   "STEALTH NIGHT MODE (TAP STYLES OR HOTKEY TO EXIT)");
+    } else switch (cfg->style) {
         case LAYOUT_DUAL_DIAL: {
             float rpm = telemetry_get_value(PID_ENGINE_RPM, cfg->units);
             float spd = telemetry_get_value(PID_VEHICLE_SPEED, cfg->units);
@@ -857,6 +874,27 @@ void ui_render_top_screen(gfxScreen_t screen, gfx3dSide_t side) {
         next_banner_y += 26.0f;
     }
 
+    // 6d. Pro V3.1 #4 Stealth Night Auto-Prompt Banner (Time + Sunset + Headlights)
+    if (g_day_night.stealth_prompt_active) {
+        C2D_DrawRectSolid(40.0f + dx_fg, next_banner_y, 0.92f, 320.0f, 24.0f, C2D_Color32(125, 20, 28, 248));
+        char stl_msg[76];
+        snprintf(stl_msg, sizeof(stl_msg), "STEALTH NIGHT (%s): ENABLE? [A/B]", g_day_night.stealth_prompt_reason);
+        draw_label(46.0f + dx_fg, next_banner_y + 4.0f, 0.95f, 0.30f, C2D_Color32(255, 230, 220, 255), stl_msg);
+        next_banner_y += 26.0f;
+    }
+
+    // 6e. Pro V3.1 #11 Compact Live Weather & Road-Freeze Pill (when enabled & online)
+    if (media_bridge_is_live_weather_enabled() && g_env_grade.live_weather_valid && !day_night_is_stealth_enabled()) {
+        u32 wx_bg = g_env_grade.wx_freezing_precip ? C2D_Color32(15, 115, 185, 230) : C2D_Color32(20, 32, 52, 220);
+        C2D_DrawRectSolid(212.0f + dx_fg, 222.0f, 0.85f, 184.0f, 16.0f, wx_bg);
+        draw_label(216.0f + dx_fg, 224.0f, 0.88f, 0.25f, C2D_Color32(220, 242, 255, 255), g_env_grade.wx_summary_str);
+    }
+
+    // 6f. Pro V3.1 #8 Ignition-OFF Trip Summary Card Overlay
+    if (trip_summary_is_overlay_active()) {
+        trip_summary_render_top(pal);
+    }
+
     // 7. 09G Transmission Shift Flare Popup
     if (g_powertrain.shift_analyzer_enabled && g_powertrain.last_flare.warning_active) {
         C2D_DrawRectSolid(50.0f + dx_fg, 168.0f, 0.92f, 300.0f, 22.0f, C2D_Color32(225, 130, 10, 245));
@@ -945,7 +983,7 @@ void ui_render_hw_selector_top(void) {
 
     C2D_DrawRectSolid(0, 0, 0.0f, 400, 240, C2D_Color32(12, 16, 26, 255));
     C2D_DrawRectSolid(0, 0, 0.1f, 400, 32.0f, C2D_Color32(20, 40, 80, 255));
-    draw_label(16, 8, 0.5f, 0.44f, C2D_Color32(255, 255, 255, 255), "VW JETTA 3DS PRO V3.0 - HARDWARE PROFILE");
+    draw_label(16, 8, 0.5f, 0.44f, C2D_Color32(255, 255, 255, 255), "VW JETTA 3DS PRO V3.1 - HARDWARE PROFILE");
 
     char det_buf[80];
     snprintf(det_buf, sizeof(det_buf), "Auto-Detected System: %s",
@@ -1186,6 +1224,26 @@ void ui_render_bottom_screen(void) {
 
         C2D_DrawRectSolid(166, 140, 0.25f, 140, 56, C2D_Color32(130, 45, 45, 255));
         draw_label(186, 158, 0.5f, 0.36f, C2D_Color32(255, 255, 255, 255), "DISMISS (B)");
+        return;
+    }
+
+    // Pro V3.1 #4 Automatic Stealth Night Mode Prompt Modal (Time + Sunset + Headlights)
+    if (g_day_night.stealth_prompt_active) {
+        C2D_DrawRectSolid(10, 14, 0.2f, 300, 212, C2D_Color32(20, 14, 18, 255));
+        C2D_DrawRectSolid(10, 14, 0.25f, 300, 26, C2D_Color32(150, 24, 34, 255));
+        draw_label(18, 20, 0.5f, 0.36f, C2D_Color32(255, 255, 255, 255), "STEALTH NIGHT BLACKOUT PROMPT");
+
+        char st_rsn[56];
+        snprintf(st_rsn, sizeof(st_rsn), "Trigger Detected: %s", g_day_night.stealth_prompt_reason);
+        draw_label(18, 52, 0.5f, 0.34f, C2D_Color32(255, 190, 120, 255), st_rsn);
+        draw_label(18, 78, 0.5f, 0.29f, C2D_Color32(230, 230, 240, 255), "Switch top display to pure-black minimalist speedo?");
+        draw_label(18, 96, 0.5f, 0.26f, C2D_Color32(190, 180, 190, 255), "Zero windshield glare; critical alerts still pop up.");
+
+        C2D_DrawRectSolid(14, 140, 0.25f, 140, 56, C2D_Color32(150, 28, 36, 255));
+        draw_label(22, 158, 0.5f, 0.34f, C2D_Color32(255, 255, 255, 255), "STEALTH (A)");
+
+        C2D_DrawRectSolid(166, 140, 0.25f, 140, 56, C2D_Color32(60, 68, 84, 255));
+        draw_label(186, 158, 0.5f, 0.34f, C2D_Color32(255, 255, 255, 255), "DISMISS (B)");
         return;
     }
 
@@ -1490,61 +1548,78 @@ void ui_render_bottom_screen(void) {
 
         // TAB 3: SAFETY & HYPERMILING COACH
         case TAB_SAFETY_COACH: {
-            draw_label(10, 30, 0.5f, 0.42f, C2D_Color32(255, 255, 255, 255), "SAFETY RADAR & FUEL COACH SETTINGS:");
+            draw_label(10, 28, 0.5f, 0.36f, C2D_Color32(255, 255, 255, 255), "SAFETY, REVERSE, WEATHER & TRIP:");
 
-            // 1. Camera Radar Toggle
+            // Row 1 (y=42..64): Speed Cameras | Tire Monitor
             u32 cam_c = g_safety.camera_alerts_enabled ? C2D_Color32(0, 180, 100, 255) : C2D_Color32(60, 65, 80, 255);
-            C2D_DrawRectSolid(10, 48, 0.2f, 145, 28.0f, cam_c);
-            draw_label(18, 54, 0.5f, 0.34f, C2D_Color32(255, 255, 255, 255),
+            C2D_DrawRectSolid(10, 42, 0.2f, 145, 22.0f, cam_c);
+            draw_label(16, 46, 0.5f, 0.29f, C2D_Color32(255, 255, 255, 255),
                        g_safety.camera_alerts_enabled ? "Speed Cameras: ON" : "Speed Cameras: OFF");
 
-            // 2. Tire Imbalance Monitor Toggle (Strict default OFF per user)
             u32 tire_c = g_safety.tire_monitor.enabled ? C2D_Color32(0, 180, 100, 255) : C2D_Color32(60, 65, 80, 255);
-            C2D_DrawRectSolid(165, 48, 0.2f, 145, 28.0f, tire_c);
-            draw_label(172, 54, 0.5f, 0.34f, C2D_Color32(255, 255, 255, 255),
+            C2D_DrawRectSolid(165, 42, 0.2f, 145, 22.0f, tire_c);
+            draw_label(171, 46, 0.5f, 0.29f, C2D_Color32(255, 255, 255, 255),
                        g_safety.tire_monitor.enabled ? "Tire Monitor: ON" : "Tire Monitor: OFF");
 
-            // Black Ice Warning Toggle (left of Calibrate Tire Baseline)
+            // Row 2 (y=67..89): Black Ice | Calibrate Tire
             u32 ice_c = env_is_black_ice_enabled() ? C2D_Color32(20, 120, 190, 255) : C2D_Color32(60, 65, 80, 255);
-            C2D_DrawRectSolid(10, 80, 0.2f, 145, 24.0f, ice_c);
-            draw_label(18, 85, 0.5f, 0.30f, C2D_Color32(255, 255, 255, 255),
+            C2D_DrawRectSolid(10, 67, 0.2f, 145, 22.0f, ice_c);
+            draw_label(16, 71, 0.5f, 0.29f, C2D_Color32(255, 255, 255, 255),
                        env_is_black_ice_enabled() ? "Black Ice: ON" : "Black Ice: OFF");
 
-            // Tire Calibrate Baseline Button
-            C2D_DrawRectSolid(165, 80, 0.2f, 145, 24.0f, C2D_Color32(40, 50, 70, 255));
-            draw_label(172, 85, 0.5f, 0.30f, C2D_Color32(200, 220, 255, 255), "Calibrate Tire Baseline");
+            C2D_DrawRectSolid(165, 67, 0.2f, 145, 22.0f, C2D_Color32(40, 50, 70, 255));
+            draw_label(171, 71, 0.5f, 0.29f, C2D_Color32(200, 220, 255, 255), "Calibrate Tire Base");
 
-            // 3. Hypermiling Guy Coach Toggle (Strict default OFF per user)
+            // Row 3 (y=92..114): Hypermiling Guy | Reset Trip $
             u32 guy_c = g_fuel_coach.coach_enabled ? C2D_Color32(0, 180, 100, 255) : C2D_Color32(60, 65, 80, 255);
-            C2D_DrawRectSolid(10, 110, 0.2f, 145, 28.0f, guy_c);
-            draw_label(18, 116, 0.5f, 0.34f, C2D_Color32(255, 255, 255, 255),
+            C2D_DrawRectSolid(10, 92, 0.2f, 145, 22.0f, guy_c);
+            draw_label(16, 96, 0.5f, 0.29f, C2D_Color32(255, 255, 255, 255),
                        g_fuel_coach.coach_enabled ? "Hypermiling Guy: ON" : "Hypermiling Guy: OFF");
 
-            // Reset Trip Cost Button
-            C2D_DrawRectSolid(165, 110, 0.2f, 145, 28.0f, C2D_Color32(50, 60, 80, 255));
-            draw_label(182, 116, 0.5f, 0.34f, C2D_Color32(255, 255, 255, 255), "Reset Trip Fuel $");
+            C2D_DrawRectSolid(165, 92, 0.2f, 145, 22.0f, C2D_Color32(50, 60, 80, 255));
+            draw_label(176, 96, 0.5f, 0.29f, C2D_Color32(255, 255, 255, 255), "Reset Trip Fuel $");
 
-            // Gas Price Configuration + Grade/Gear Advisor Toggle
-            draw_label(10, 148, 0.5f, 0.38f, pal->text_primary, "Gas Price & Grade Gear Advisor:");
+            // Row 4 (y=117..139): Pro V3.1 #3 Auto-Reverse HUD (Default ON) | #11 Live Weather Fusion (Default OFF)
+            u32 rev_c = reverse_hud_is_enabled() ? C2D_Color32(0, 150, 110, 255) : C2D_Color32(60, 65, 80, 255);
+            C2D_DrawRectSolid(10, 117, 0.2f, 145, 22.0f, rev_c);
+            draw_label(16, 121, 0.5f, 0.28f, C2D_Color32(255, 255, 255, 255),
+                       reverse_hud_is_enabled() ? "Auto-Reverse: ON" : "Auto-Reverse: OFF");
 
-            C2D_DrawRectSolid(10, 166, 0.2f, 40, 26.0f, C2D_Color32(50, 60, 80, 255));
-            draw_label(25, 171, 0.5f, 0.45f, C2D_Color32(255, 255, 255, 255), "-");
+            u32 wx_c = media_bridge_is_live_weather_enabled() ? C2D_Color32(20, 125, 195, 255) : C2D_Color32(60, 65, 80, 255);
+            C2D_DrawRectSolid(165, 117, 0.2f, 145, 22.0f, wx_c);
+            draw_label(171, 121, 0.5f, 0.28f, C2D_Color32(255, 255, 255, 255),
+                       media_bridge_is_live_weather_enabled() ? "Live Weather: ON" : "Live Weather: OFF");
+
+            // Row 5 (y=142..164): Pro V3.1 #8 Ignition-OFF Trip Summary | Auto Last Parked Pin (BOTH OFF Default)
+            u32 tsm_c = trip_summary_is_enabled() ? C2D_Color32(0, 140, 155, 255) : C2D_Color32(60, 65, 80, 255);
+            C2D_DrawRectSolid(10, 142, 0.2f, 145, 22.0f, tsm_c);
+            draw_label(16, 146, 0.5f, 0.28f, C2D_Color32(255, 255, 255, 255),
+                       trip_summary_is_enabled() ? "Trip Summary: ON" : "Trip Summary: OFF");
+
+            u32 pk_c = trip_summary_is_parked_pin_enabled() ? C2D_Color32(0, 145, 95, 255) : C2D_Color32(60, 65, 80, 255);
+            C2D_DrawRectSolid(165, 142, 0.2f, 145, 22.0f, pk_c);
+            draw_label(171, 146, 0.5f, 0.28f, C2D_Color32(255, 255, 255, 255),
+                       trip_summary_is_parked_pin_enabled() ? "Parked Pin: ON" : "Parked Pin: OFF");
+
+            // Row 6 (y=168..192): Gas Price +/- & Grade/Gear Advisor
+            C2D_DrawRectSolid(10, 168, 0.2f, 38, 24.0f, C2D_Color32(50, 60, 80, 255));
+            draw_label(24, 172, 0.5f, 0.42f, C2D_Color32(255, 255, 255, 255), "-");
 
             char price_str[32];
             snprintf(price_str, sizeof(price_str), "$%.2f / gal", g_fuel_coach.gas_price_per_gal);
-            draw_label(58, 172, 0.5f, 0.38f, C2D_Color32(0, 230, 120, 255), price_str);
+            draw_label(54, 173, 0.5f, 0.36f, C2D_Color32(0, 230, 120, 255), price_str);
 
-            C2D_DrawRectSolid(165, 166, 0.2f, 40, 26.0f, C2D_Color32(50, 60, 80, 255));
-            draw_label(180, 171, 0.5f, 0.45f, C2D_Color32(255, 255, 255, 255), "+");
+            C2D_DrawRectSolid(165, 168, 0.2f, 38, 24.0f, C2D_Color32(50, 60, 80, 255));
+            draw_label(179, 172, 0.5f, 0.42f, C2D_Color32(255, 255, 255, 255), "+");
 
             u32 grd_c = env_is_grade_advisor_enabled() ? C2D_Color32(0, 145, 105, 255) : C2D_Color32(60, 65, 80, 255);
-            C2D_DrawRectSolid(212, 166, 0.2f, 98, 26.0f, grd_c);
-            draw_label(218, 173, 0.5f, 0.29f, C2D_Color32(255, 255, 255, 255),
+            C2D_DrawRectSolid(212, 168, 0.2f, 98, 24.0f, grd_c);
+            draw_label(218, 174, 0.5f, 0.28f, C2D_Color32(255, 255, 255, 255),
                        env_is_grade_advisor_enabled() ? "Grade: ON" : "Grade: OFF");
 
-            // Wi-Fi Hotspot OTA Gas Price Updater Button
-            C2D_DrawRectSolid(10, 200, 0.2f, 300, 28.0f, C2D_Color32(30, 120, 180, 255));
-            draw_label(20, 206, 0.5f, 0.35f, C2D_Color32(255, 255, 255, 255), "UPDATE GAS PRICE OVER WI-FI HOTSPOT");
+            // Row 7 (y=196..220): Wi-Fi Hotspot Gas Price Update
+            C2D_DrawRectSolid(10, 196, 0.2f, 300, 24.0f, C2D_Color32(30, 120, 180, 255));
+            draw_label(24, 201, 0.5f, 0.32f, C2D_Color32(255, 255, 255, 255), "UPDATE GAS PRICE OVER WI-FI HOTSPOT");
             break;
         }
 
@@ -1591,29 +1666,50 @@ void ui_render_bottom_screen(void) {
             break;
         }
 
-        // TAB 5: SERVICE & MAINTENANCE
+        // TAB 5: SERVICE INTERVALS & PRO V3.1 #6 LIVE OBD-II DTC SCANNER (VW 07K/09G)
         case TAB_SERVICE: {
-            draw_label(10, 30, 0.5f, 0.42f, C2D_Color32(255, 255, 255, 255), "LOG & RESET SERVICE INTERVALS:");
+            draw_label(10, 28, 0.5f, 0.35f, C2D_Color32(255, 255, 255, 255), "SERVICE INTERVALS & VW 07K/09G DTC SCANNER:");
 
             const maintenance_state_t* maint = maintenance_get_state();
-
             for (int i = 0; i < 5; i++) {
-                float row_y = 48.0f + (i * 32.0f);
+                float row_y = 42.0f + (i * 23.0f);
                 const service_item_t* it = &maint->items[i];
 
-                C2D_DrawRectSolid(10, row_y, 0.2f, 210, 28.0f, C2D_Color32(30, 36, 50, 255));
-                draw_label(16, row_y + 4.0f, 0.5f, 0.34f, pal->text_primary, it->name);
+                C2D_DrawRectSolid(10, row_y, 0.2f, 212, 20.0f, C2D_Color32(30, 36, 50, 255));
+                draw_label(14, row_y + 3.0f, 0.5f, 0.28f, pal->text_primary, it->name);
 
-                char r_s[32];
-                snprintf(r_s, sizeof(r_s), "%ld mi left", (long)it->miles_remaining);
-                draw_label(140, row_y + 4.0f, 0.5f, 0.32f, it->overdue ? pal->redline_color : C2D_Color32(0, 220, 100, 255), r_s);
+                char r_s[28];
+                snprintf(r_s, sizeof(r_s), "%ld mi", (long)it->miles_remaining);
+                draw_label(148, row_y + 3.0f, 0.5f, 0.28f, it->overdue ? pal->redline_color : C2D_Color32(0, 220, 100, 255), r_s);
 
-                // Reset Button
-                C2D_DrawRectSolid(225, row_y, 0.2f, 85, 28.0f, C2D_Color32(50, 100, 160, 255));
-                draw_label(235, row_y + 7.0f, 0.5f, 0.32f, C2D_Color32(255, 255, 255, 255), "RESET");
+                C2D_DrawRectSolid(226, row_y, 0.2f, 84, 20.0f, C2D_Color32(50, 100, 160, 255));
+                draw_label(244, row_y + 3.0f, 0.5f, 0.28f, C2D_Color32(255, 255, 255, 255), "RESET");
             }
 
-            draw_label(10, 214, 0.5f, 0.32f, pal->text_secondary, "All service resets are logged to SD: service_history.log");
+            // #6 Live OBD-II DTC Scanner Bar (y=160..182)
+            C2D_DrawRectSolid(10, 160, 0.2f, 98, 22.0f, C2D_Color32(20, 125, 195, 255));
+            draw_label(20, 164, 0.5f, 0.28f, C2D_Color32(255, 255, 255, 255), "SCAN DTCs");
+
+            C2D_DrawRectSolid(112, 160, 0.2f, 94, 22.0f, C2D_Color32(45, 55, 78, 255));
+            draw_label(122, 164, 0.5f, 0.28f, C2D_Color32(255, 255, 255, 255), "NEXT DTC >");
+
+            u32 clr_c = g_dtc_scanner.clear_armed ? C2D_Color32(215, 120, 15, 255) : C2D_Color32(150, 40, 40, 255);
+            C2D_DrawRectSolid(210, 160, 0.2f, 100, 22.0f, clr_c);
+            draw_label(215, 164, 0.5f, 0.26f, C2D_Color32(255, 255, 255, 255),
+                       g_dtc_scanner.clear_armed ? "PRESS X+Y" : "CLEAR (0RPM)");
+
+            // DTC Status & Plain-English VW 07K/09G Description Box (y=185..222)
+            C2D_DrawRectSolid(10, 185, 0.2f, 300, 36.0f, C2D_Color32(22, 28, 42, 255));
+            draw_label(14, 188, 0.5f, 0.26f, C2D_Color32(255, 225, 90, 255), g_dtc_scanner.status_str);
+            if (g_dtc_scanner.code_count > 0 && g_dtc_scanner.selected_idx < g_dtc_scanner.code_count) {
+                dtc_entry_t* de = &g_dtc_scanner.codes[g_dtc_scanner.selected_idx];
+                char dtc_line[80];
+                snprintf(dtc_line, sizeof(dtc_line), "[%d/%d] %s: %s",
+                         g_dtc_scanner.selected_idx + 1, g_dtc_scanner.code_count, de->code, de->desc);
+                draw_label(14, 203, 0.5f, 0.24f, de->critical ? C2D_Color32(255, 95, 95, 255) : C2D_Color32(180, 235, 255, 255), dtc_line);
+            } else {
+                draw_label(14, 203, 0.5f, 0.24f, pal->text_secondary, "On-demand Mode 03/04 scanner with 42+ VW 07K/09G codes.");
+            }
             break;
         }
 
@@ -1654,52 +1750,80 @@ void ui_render_bottom_screen(void) {
             break;
         }
 
-        // TAB 7: STYLES & THEMES + DISPLAY / AUDIO OPTIONS
+        // TAB 7: STYLES, #5 3-SLOT RENAMEABLE DRIVE PROFILES & #4 STEALTH NIGHT
         case TAB_STYLES: {
-            draw_label(10, 28, 0.5f, 0.36f, C2D_Color32(255, 255, 255, 255), "SELECT DASHBOARD THEME & OPTIONS:");
+            draw_label(10, 26, 0.5f, 0.32f, C2D_Color32(255, 255, 255, 255), "THEMES, DRIVE PROFILES & STEALTH NIGHT:");
 
             for (int i = 0; i < THEME_COUNT; i++) {
                 int col_idx = i % 2;
                 int row_idx = i / 2;
                 float tx = 10.0f + (col_idx * 155.0f);
-                float ty = 40.0f + (row_idx * 25.0f);
+                float ty = 37.0f + (row_idx * 19.0f);
 
                 bool sel = (i == (int)theme_get_current());
                 u32 t_col = sel ? C2D_Color32(0, 140, 220, 255) : C2D_Color32(35, 42, 56, 255);
-                C2D_DrawRectSolid(tx, ty, 0.2f, 145.0f, 22.0f, t_col);
-                draw_label(tx + 6.0f, ty + 4.0f, 0.5f, 0.27f, C2D_Color32(255, 255, 255, 255), theme_get_name((dashboard_theme_id_t)i));
+                C2D_DrawRectSolid(tx, ty, 0.2f, 145.0f, 17.0f, t_col);
+                draw_label(tx + 5.0f, ty + 2.0f, 0.5f, 0.24f, C2D_Color32(255, 255, 255, 255), theme_get_name((dashboard_theme_id_t)i));
             }
 
-            // Row A (Y=168, H=24): Auto Day/Night | Selectable Day Theme | Selectable Night Theme
+            // #5 3-Slot Quick Drive Profiles (y=135..154)
+            for (int i = 0; i < DRIVE_PROFILE_COUNT; i++) {
+                float px = 10.0f + (i * 101.0f);
+                bool active = (g_drive_profiles.active_slot == i);
+                u32 pc = active ? C2D_Color32(0, 145, 110, 255) : C2D_Color32(40, 50, 68, 255);
+                C2D_DrawRectSolid(px, 135, 0.2f, 98.0f, 19.0f, pc);
+                char p_lbl[28];
+                snprintf(p_lbl, sizeof(p_lbl), "P%d:%.10s", i + 1, drive_profiles_get_slot_name(i));
+                draw_label(px + 4.0f, 138, 0.5f, 0.24f, C2D_Color32(255, 255, 255, 255), p_lbl);
+            }
+
+            // #5 Save/Rename Profile + #4 Stealth Night Blackout (y=157..176)
+            C2D_DrawRectSolid(10, 157, 0.2f, 98, 19.0f, C2D_Color32(30, 95, 160, 255));
+            draw_label(15, 160, 0.5f, 0.24f, C2D_Color32(255, 255, 255, 255), "Save Active");
+
+            C2D_DrawRectSolid(111, 157, 0.2f, 98, 19.0f, C2D_Color32(95, 65, 155, 255));
+            draw_label(116, 160, 0.5f, 0.24f, C2D_Color32(255, 255, 255, 255), "Rename Prof");
+
+            u32 stl_c = day_night_is_stealth_enabled() ? C2D_Color32(165, 25, 35, 255) : C2D_Color32(45, 50, 62, 255);
+            C2D_DrawRectSolid(212, 157, 0.2f, 98, 19.0f, stl_c);
+            draw_label(217, 160, 0.5f, 0.24f, C2D_Color32(255, 255, 255, 255),
+                       day_night_is_stealth_enabled() ? "Stealth: ON" : "Stealth: OFF");
+
+            // Row A (y=179..198): Auto D/N | Day | Ngt | #4 Stealth Auto-Prompt (Time/Sunset/Headlights)
             u32 adn_c = day_night_is_enabled() ? C2D_Color32(205, 135, 10, 255) : C2D_Color32(45, 50, 62, 255);
-            C2D_DrawRectSolid(10, 168, 0.2f, 96, 24.0f, adn_c);
-            draw_label(14, 174, 0.5f, 0.26f, C2D_Color32(255, 255, 255, 255),
-                       day_night_is_enabled() ? (g_day_night.is_night_mode ? "Auto D/N: NGT" : "Auto D/N: DAY") : "Auto D/N: OFF");
+            C2D_DrawRectSolid(10, 179, 0.2f, 73, 19.0f, adn_c);
+            draw_label(13, 182, 0.5f, 0.23f, C2D_Color32(255, 255, 255, 255),
+                       day_night_is_enabled() ? "D/N: ON" : "D/N: OFF");
 
-            C2D_DrawRectSolid(112, 168, 0.2f, 96, 24.0f, C2D_Color32(35, 95, 165, 255));
-            char day_s[24];
-            snprintf(day_s, sizeof(day_s), "Day:%.10s", theme_get_name(day_night_get_day_theme()));
-            draw_label(116, 174, 0.5f, 0.25f, C2D_Color32(255, 255, 255, 255), day_s);
+            C2D_DrawRectSolid(86, 179, 0.2f, 72, 19.0f, C2D_Color32(35, 95, 165, 255));
+            char day_s[20];
+            snprintf(day_s, sizeof(day_s), "D:%.7s", theme_get_name(day_night_get_day_theme()));
+            draw_label(89, 182, 0.5f, 0.22f, C2D_Color32(255, 255, 255, 255), day_s);
 
-            C2D_DrawRectSolid(214, 168, 0.2f, 96, 24.0f, C2D_Color32(130, 35, 55, 255));
-            char ngt_s[24];
-            snprintf(ngt_s, sizeof(ngt_s), "Ngt:%.10s", theme_get_name(day_night_get_night_theme()));
-            draw_label(218, 174, 0.5f, 0.25f, C2D_Color32(255, 255, 255, 255), ngt_s);
+            C2D_DrawRectSolid(161, 179, 0.2f, 72, 19.0f, C2D_Color32(130, 35, 55, 255));
+            char ngt_s[20];
+            snprintf(ngt_s, sizeof(ngt_s), "N:%.7s", theme_get_name(day_night_get_night_theme()));
+            draw_label(164, 182, 0.5f, 0.22f, C2D_Color32(255, 255, 255, 255), ngt_s);
 
-            // Row B (Y=196, H=24): Gravel GUI | 3D Depth | FL Alerts
+            u32 spm_c = day_night_is_stealth_auto_prompt_enabled() ? C2D_Color32(180, 70, 25, 255) : C2D_Color32(45, 50, 62, 255);
+            C2D_DrawRectSolid(236, 179, 0.2f, 74, 19.0f, spm_c);
+            draw_label(239, 182, 0.5f, 0.22f, C2D_Color32(255, 255, 255, 255),
+                       day_night_is_stealth_auto_prompt_enabled() ? "S-Pop:ON" : "S-Pop:OFF");
+
+            // Row B (y=201..221): Gravel GUI | 3D Depth | FL Alerts
             u32 gg_c = cfg->gravel_gui_enabled ? C2D_Color32(195, 100, 15, 255) : C2D_Color32(45, 50, 62, 255);
-            C2D_DrawRectSolid(10, 196, 0.2f, 96, 24.0f, gg_c);
-            draw_label(15, 202, 0.5f, 0.26f, C2D_Color32(255, 255, 255, 255),
-                       cfg->gravel_gui_enabled ? "Gravel GUI: ON" : "Gravel GUI: OFF");
+            C2D_DrawRectSolid(10, 201, 0.2f, 96, 20.0f, gg_c);
+            draw_label(14, 205, 0.5f, 0.25f, C2D_Color32(255, 255, 255, 255),
+                       cfg->gravel_gui_enabled ? "Gravel: ON" : "Gravel: OFF");
 
             u32 dp_c = cfg->stereo_3d_depth_enabled ? C2D_Color32(0, 140, 105, 255) : C2D_Color32(45, 50, 62, 255);
-            C2D_DrawRectSolid(112, 196, 0.2f, 96, 24.0f, dp_c);
-            draw_label(118, 202, 0.5f, 0.26f, C2D_Color32(255, 255, 255, 255),
+            C2D_DrawRectSolid(112, 201, 0.2f, 96, 20.0f, dp_c);
+            draw_label(116, 205, 0.5f, 0.25f, C2D_Color32(255, 255, 255, 255),
                        cfg->stereo_3d_depth_enabled ? "3D Depth: ON" : "3D Depth: OFF");
 
             u32 fl_c = cfg->driver_alerts_front_left_only ? C2D_Color32(0, 125, 175, 255) : C2D_Color32(45, 50, 62, 255);
-            C2D_DrawRectSolid(214, 196, 0.2f, 96, 24.0f, fl_c);
-            draw_label(220, 202, 0.5f, 0.26f, C2D_Color32(255, 255, 255, 255),
+            C2D_DrawRectSolid(214, 201, 0.2f, 96, 20.0f, fl_c);
+            draw_label(218, 205, 0.5f, 0.25f, C2D_Color32(255, 255, 255, 255),
                        cfg->driver_alerts_front_left_only ? "FL Alerts: ON" : "FL Alerts: OFF");
             break;
         }
@@ -1753,26 +1877,37 @@ void ui_render_bottom_screen(void) {
             C2D_DrawRectSolid(238, 112, 0.2f, 72, 20.0f, C2D_Color32(80, 45, 45, 255));
             draw_label(250, 116, 0.5f, 0.25f, C2D_Color32(255, 255, 255, 255), "Unbind");
 
-            // Row 5 (Y=136, H=62): Active Bindings Summary for Selected Page
-            C2D_DrawRectSolid(10, 136, 0.2f, 300, 62.0f, C2D_Color32(25, 32, 46, 255));
-            char sum1[64], sum2[64], sum3[64], sum4[64];
+            // Row 5 (Y=136, H=40): Active Bindings Summary for Selected Page
+            C2D_DrawRectSolid(10, 136, 0.2f, 300, 40.0f, C2D_Color32(25, 32, 46, 255));
+            char sum1[64], sum2[64], sum4[64];
             snprintf(sum1, sizeof(sum1), "A: %s", controls_get_action_name(controls_get_binding(p, CTRL_BTN_A)));
-            snprintf(sum2, sizeof(sum2), "B: %s", controls_get_action_name(controls_get_binding(p, CTRL_BTN_B)));
-            snprintf(sum3, sizeof(sum3), "X: %s", controls_get_action_name(controls_get_binding(p, CTRL_BTN_X)));
+            snprintf(sum2, sizeof(sum2), "B: %s | X: %s",
+                     controls_get_action_name(controls_get_binding(p, CTRL_BTN_B)),
+                     controls_get_action_name(controls_get_binding(p, CTRL_BTN_X)));
             snprintf(sum4, sizeof(sum4), "L/R: %s | %s",
                      controls_get_action_name(controls_get_binding(p, CTRL_BTN_L)),
                      controls_get_action_name(controls_get_binding(p, CTRL_BTN_R)));
-            draw_label(16, 140, 0.5f, 0.25f, pal->text_primary, sum1);
-            draw_label(16, 154, 0.5f, 0.25f, pal->text_secondary, sum2);
-            draw_label(16, 168, 0.5f, 0.25f, pal->needle_color, sum3);
-            draw_label(16, 182, 0.5f, 0.25f, C2D_Color32(0, 220, 180, 255), sum4);
+            draw_label(14, 138, 0.5f, 0.23f, pal->text_primary, sum1);
+            draw_label(14, 150, 0.5f, 0.23f, pal->text_secondary, sum2);
+            draw_label(14, 162, 0.5f, 0.23f, C2D_Color32(0, 220, 180, 255), sum4);
 
-            // Row 6 (Y=204, H=26): Reset Page | Save Controls
-            C2D_DrawRectSolid(10, 204, 0.2f, 145, 26.0f, C2D_Color32(150, 50, 45, 255));
-            draw_label(36, 211, 0.5f, 0.30f, C2D_Color32(255, 255, 255, 255), "RESET PAGE");
+            // Row 5b (Y=179, H=21): Pro V3.1 #12 Eyes-Free FL Tactile Clicks + Touch Lock (BOTH OFF Default)
+            u32 clk_c = synth_is_tactile_clicks_enabled() ? C2D_Color32(0, 145, 115, 255) : C2D_Color32(45, 50, 62, 255);
+            C2D_DrawRectSolid(10, 179, 0.2f, 145, 21.0f, clk_c);
+            draw_label(16, 183, 0.5f, 0.25f, C2D_Color32(255, 255, 255, 255),
+                       synth_is_tactile_clicks_enabled() ? "FL Clicks: ON" : "FL Clicks: OFF");
 
-            C2D_DrawRectSolid(165, 204, 0.2f, 145, 26.0f, C2D_Color32(30, 145, 90, 255));
-            draw_label(182, 211, 0.5f, 0.30f, C2D_Color32(255, 255, 255, 255), "SAVE CONTROLS");
+            u32 tlk_c = controls_is_touch_locked() ? C2D_Color32(190, 95, 15, 255) : C2D_Color32(45, 50, 62, 255);
+            C2D_DrawRectSolid(165, 179, 0.2f, 145, 21.0f, tlk_c);
+            draw_label(171, 183, 0.5f, 0.25f, C2D_Color32(255, 255, 255, 255),
+                       controls_is_touch_locked() ? "Touch Lock: ON" : "Touch Lock: OFF");
+
+            // Row 6 (Y=204, H=20): Reset Page | Save Controls
+            C2D_DrawRectSolid(10, 204, 0.2f, 145, 20.0f, C2D_Color32(150, 50, 45, 255));
+            draw_label(36, 207, 0.5f, 0.28f, C2D_Color32(255, 255, 255, 255), "RESET PAGE");
+
+            C2D_DrawRectSolid(165, 204, 0.2f, 145, 20.0f, C2D_Color32(30, 145, 90, 255));
+            draw_label(182, 207, 0.5f, 0.28f, C2D_Color32(255, 255, 255, 255), "SAVE CONTROLS");
             break;
         }
 
@@ -1820,20 +1955,20 @@ void ui_render_bottom_screen(void) {
                      (g_power.power_saver_active ? "SAVING MODE" : "FULL MODE"));
             draw_label(10, 29, 0.5f, 0.29f, C2D_Color32(255, 225, 100, 255), p_hdr);
 
-            // Master Single-Button Toggle (Y=44, H=26) - Snapshot / Revert All
+            // Master Single-Button Toggle (Y=42, H=22) - Snapshot / Revert All
             u32 master_col = g_power.power_saver_active ? C2D_Color32(20, 150, 75, 255) : C2D_Color32(35, 95, 165, 255);
-            C2D_DrawRectSolid(10, 44, 0.2f, 300, 26.0f, master_col);
-            draw_label(18, 50, 0.5f, 0.33f, C2D_Color32(255, 255, 255, 255),
+            C2D_DrawRectSolid(10, 42, 0.2f, 300, 22.0f, master_col);
+            draw_label(18, 46, 0.5f, 0.30f, C2D_Color32(255, 255, 255, 255),
                        g_power.power_saver_active ? "POWER SAVER: ON  [TAP: REVERT ALL]" : "POWER SAVER: OFF [TAP: ACTIVATE]");
 
-            // Frame Rate / Update Rate Limiter Row (Y=74, H=24): 5, 10, 25, 50, Unlimited
+            // Frame Rate / Update Rate Limiter Row (Y=67, H=21): 5, 10, 25, 50, Unlimited
             u32 fps_col = (power_get_fps_limit() != PWR_FPS_UNLIMITED) ? C2D_Color32(180, 105, 15, 255) : C2D_Color32(45, 65, 95, 255);
-            C2D_DrawRectSolid(10, 74, 0.2f, 300, 24.0f, fps_col);
+            C2D_DrawRectSolid(10, 67, 0.2f, 300, 21.0f, fps_col);
             char fps_buf[64];
             snprintf(fps_buf, sizeof(fps_buf), "FPS/UPS Limit: %s [5/10/25/50/UNLIM]", power_get_fps_limit_name());
-            draw_label(16, 79, 0.5f, 0.28f, C2D_Color32(255, 255, 255, 255), fps_buf);
+            draw_label(16, 71, 0.5f, 0.26f, C2D_Color32(255, 255, 255, 255), fps_buf);
 
-            // 8 Customizable Policy Toggles (2 cols x 4 rows, Y=102..187)
+            // 8 Customizable Policy Toggles (2 cols x 4 rows, Y=91..167)
             const char* pol_short[PWR_POLICY_COUNT] = {
                 "BG Diags OFF",
                 "3D & Mii OFF",
@@ -1848,29 +1983,57 @@ void ui_render_bottom_screen(void) {
                 int col = i % 2;
                 int row = i / 2;
                 float bx = 10.0f + (col * 154.0f);
-                float by = 102.0f + (row * 22.0f);
+                float by = 91.0f + (row * 19.0f);
                 bool on = power_get_policy_flag(i);
                 u32 bcol = on ? C2D_Color32(0, 125, 115, 255) : C2D_Color32(45, 50, 62, 255);
-                C2D_DrawRectSolid(bx, by, 0.2f, 146.0f, 19.0f, bcol);
+                C2D_DrawRectSolid(bx, by, 0.2f, 146.0f, 17.0f, bcol);
                 char btxt[32];
                 snprintf(btxt, sizeof(btxt), "%s: %s", pol_short[i], on ? "ON" : "OFF");
-                draw_label(bx + 6.0f, by + 3.0f, 0.5f, 0.24f, C2D_Color32(255, 255, 255, 255), btxt);
+                draw_label(bx + 6.0f, by + 2.0f, 0.5f, 0.23f, C2D_Color32(255, 255, 255, 255), btxt);
             }
 
-            // Bottom Row (Y=192, H=24): Hardware Model Switch (Left) + Ring-Buffered Trip Logger (Right)
+            // Pro V3.1 #1 RGB Hinge Notification LED Strip (Y=170..190): Master | Alerts | Nav/St | Shift (OFF Default)
+            u32 led_m = led_alerts_is_master_enabled() ? C2D_Color32(15, 145, 175, 255) : C2D_Color32(45, 50, 62, 255);
+            C2D_DrawRectSolid(10, 170, 0.2f, 73, 20.0f, led_m);
+            draw_label(13, 174, 0.5f, 0.23f, C2D_Color32(255, 255, 255, 255),
+                       led_alerts_is_master_enabled() ? "LED: ON" : "LED: OFF");
+
+            u32 led_a = g_led_alerts.alerts_enabled ? C2D_Color32(175, 50, 50, 255) : C2D_Color32(45, 50, 62, 255);
+            C2D_DrawRectSolid(86, 170, 0.2f, 72, 20.0f, led_a);
+            draw_label(89, 174, 0.5f, 0.22f, C2D_Color32(255, 255, 255, 255),
+                       g_led_alerts.alerts_enabled ? "Alrt:ON" : "Alrt:OFF");
+
+            u32 led_n = g_led_alerts.nav_cues_enabled ? C2D_Color32(0, 130, 120, 255) : C2D_Color32(45, 50, 62, 255);
+            C2D_DrawRectSolid(161, 170, 0.2f, 72, 20.0f, led_n);
+            draw_label(164, 174, 0.5f, 0.22f, C2D_Color32(255, 255, 255, 255),
+                       g_led_alerts.nav_cues_enabled ? "Nav:ON" : "Nav:OFF");
+
+            u32 led_s = led_alerts_is_shift_light_enabled() ? C2D_Color32(200, 120, 15, 255) : C2D_Color32(45, 50, 62, 255);
+            C2D_DrawRectSolid(236, 170, 0.2f, 74, 20.0f, led_s);
+            draw_label(239, 174, 0.5f, 0.22f, C2D_Color32(255, 255, 255, 255),
+                       led_alerts_is_shift_light_enabled() ? "Shft:ON" : "Shft:OFF");
+
+            // Bottom Row (Y=194, H=24): Hardware Model Switch (Left) + Ring-Buffered Trip Logger (Right)
             u32 hw_c = (g_power.hw_model == HW_MODEL_OLD_3DS) ? C2D_Color32(195, 120, 15, 255) : C2D_Color32(30, 115, 185, 255);
-            C2D_DrawRectSolid(10, 192, 0.2f, 146, 24.0f, hw_c);
-            draw_label(15, 198, 0.5f, 0.25f, C2D_Color32(255, 255, 255, 255),
+            C2D_DrawRectSolid(10, 194, 0.2f, 146, 24.0f, hw_c);
+            draw_label(15, 200, 0.5f, 0.25f, C2D_Color32(255, 255, 255, 255),
                        (g_power.hw_model == HW_MODEL_OLD_3DS) ? "HW: OLD 3DS (60FPS)" : "HW: NEW 3DS (FULL)");
 
             u32 log_c = trip_logger_is_enabled() ? C2D_Color32(0, 140, 85, 255) : C2D_Color32(45, 50, 65, 255);
-            C2D_DrawRectSolid(164, 192, 0.2f, 146, 24.0f, log_c);
-            draw_label(170, 198, 0.5f, 0.25f, C2D_Color32(255, 255, 255, 255), g_trip_logger.status_str);
+            C2D_DrawRectSolid(164, 194, 0.2f, 146, 24.0f, log_c);
+            draw_label(170, 200, 0.5f, 0.25f, C2D_Color32(255, 255, 255, 255), g_trip_logger.status_str);
             break;
         }
 
         default:
             break;
+    }
+
+    // Pro V3.1 #12 Touch Lock Banner (Bottom edge — Hold SELECT 1s to unlock)
+    if (controls_is_touch_locked()) {
+        C2D_DrawRectSolid(8, 224, 0.87f, 304, 15.0f, C2D_Color32(165, 85, 10, 242));
+        draw_label(28, 226, 0.89f, 0.25f, C2D_Color32(255, 255, 255, 255),
+                   "TOUCH LOCKED (KEYS ACTIVE) - HOLD SELECT 1s TO UNLOCK");
     }
 
     // Hardware hotkey feedback toast bar (1.8 seconds)
@@ -1982,6 +2145,24 @@ void ui_handle_touch(touchPosition touch, u32 kDown) {
                 power_prompt_dismiss();
             }
         }
+        return;
+    }
+
+    // Pro V3.1 #4 Handle Stealth Night Auto-Prompt Modal before normal tabs
+    if (g_day_night.stealth_prompt_active) {
+        if (touch.py >= 140 && touch.py <= 198) {
+            if (touch.px < 160) {
+                day_night_stealth_prompt_accept();
+                layout_request_save_debounced();
+            } else {
+                day_night_stealth_prompt_dismiss();
+            }
+        }
+        return;
+    }
+
+    // Pro V3.1 #12 Touch Lock Guard: ignore accidental screen taps (Hold SELECT 1s or hotkey to unlock)
+    if (controls_is_touch_locked()) {
         return;
     }
 
@@ -2132,45 +2313,45 @@ void ui_handle_touch(touchPosition touch, u32 kDown) {
             break;
 
         case TAB_SAFETY_COACH:
-            // Camera toggle
-            if (touch.py >= 48 && touch.py <= 76 && touch.px < 160) {
-                safety_camera_toggle();
-                layout_save_to_sd();
+            // Row 1 (y=42..64): Camera Radar | Tire Monitor
+            if (touch.py >= 42 && touch.py <= 65) {
+                if (touch.px < 160) safety_camera_toggle();
+                else safety_tire_toggle();
+                layout_request_save_debounced();
             }
-            // Tire monitor toggle
-            else if (touch.py >= 48 && touch.py <= 76 && touch.px >= 165) {
-                safety_tire_toggle();
-                layout_save_to_sd();
+            // Row 2 (y=67..89): Black Ice | Calibrate Tire
+            else if (touch.py >= 67 && touch.py <= 90) {
+                if (touch.px < 160) { env_toggle_black_ice(); layout_request_save_debounced(); }
+                else safety_tire_start_calibration();
             }
-            // Black Ice Warning toggle (Y=80..104, left)
-            else if (touch.py >= 80 && touch.py <= 104 && touch.px < 160) {
-                env_toggle_black_ice();
-                layout_save_to_sd();
+            // Row 3 (y=92..114): Hypermiling Guy | Reset Trip Fuel $
+            else if (touch.py >= 92 && touch.py <= 115) {
+                if (touch.px < 160) { fuel_coach_toggle(); layout_request_save_debounced(); }
+                else fuel_coach_reset_trip();
             }
-            // Tire calibrate baseline (Y=80..104, right)
-            else if (touch.py >= 80 && touch.py <= 104 && touch.px >= 165) {
-                safety_tire_start_calibration();
+            // Row 4 (y=117..139): #3 Auto-Reverse HUD | #11 Live Weather Fusion
+            else if (touch.py >= 117 && touch.py <= 140) {
+                if (touch.px < 160) reverse_hud_toggle();
+                else media_bridge_toggle_live_weather();
+                layout_request_save_debounced();
             }
-            // Hypermiling Guy coach toggle
-            else if (touch.py >= 110 && touch.py <= 138 && touch.px < 160) {
-                fuel_coach_toggle();
-                layout_save_to_sd();
+            // Row 5 (y=142..164): #8 Trip Summary | #8 Last Parked Pin
+            else if (touch.py >= 142 && touch.py <= 165) {
+                if (touch.px < 160) trip_summary_toggle();
+                else trip_summary_toggle_parked_pin();
+                layout_request_save_debounced();
             }
-            // Reset trip fuel cost
-            else if (touch.py >= 110 && touch.py <= 138 && touch.px >= 165) {
-                fuel_coach_reset_trip();
-            }
-            // Gas price +/- & Grade/Gear advisor toggle
-            else if (touch.py >= 166 && touch.py <= 192) {
+            // Row 6 (y=168..192): Gas Price +/- & Grade Advisor
+            else if (touch.py >= 168 && touch.py <= 193) {
                 if (touch.px <= 60) fuel_coach_adjust_price(-0.05f);
                 else if (touch.px >= 155 && touch.px <= 207) fuel_coach_adjust_price(+0.05f);
                 else if (touch.px >= 210) env_toggle_grade_advisor();
-                layout_save_to_sd();
+                layout_request_save_debounced();
             }
-            // Wi-Fi hotspot gas price update
-            else if (touch.py >= 200 && touch.py <= 228) {
+            // Row 7 (y=196..220): Wi-Fi Hotspot Gas Price Update
+            else if (touch.py >= 196 && touch.py <= 222) {
                 fuel_coach_update_price_wifi();
-                layout_save_to_sd();
+                layout_request_save_debounced();
             }
             break;
 
@@ -2194,9 +2375,20 @@ void ui_handle_touch(touchPosition touch, u32 kDown) {
 
         case TAB_SERVICE:
             for (int i = 0; i < 5; i++) {
-                float ry = 48.0f + (i * 32.0f);
-                if (touch.py >= ry && touch.py <= (ry + 28.0f) && touch.px >= 225) {
+                float ry = 42.0f + (i * 23.0f);
+                if (touch.py >= ry && touch.py <= (ry + 21.0f) && touch.px >= 225) {
                     maintenance_reset_service((service_item_id_t)i);
+                }
+            }
+            // #6 Live OBD-II DTC Scanner Bar (y=160..183)
+            if (touch.py >= 160 && touch.py <= 183) {
+                if (touch.px <= 110) {
+                    dtc_scanner_request_scan();
+                } else if (touch.px <= 207) {
+                    dtc_scanner_cycle_selection(+1);
+                } else {
+                    float cur_rpm = telemetry_get_value(PID_ENGINE_RPM, UNITS_IMPERIAL);
+                    dtc_scanner_arm_clear(cur_rpm);
                 }
             }
             break;
@@ -2234,35 +2426,51 @@ void ui_handle_touch(touchPosition touch, u32 kDown) {
             break;
 
         case TAB_STYLES:
-            if (touch.py >= 40 && touch.py <= 164) {
+            if (touch.py >= 37 && touch.py <= 132) {
                 int col = (touch.px < 160) ? 0 : 1;
-                int row = (touch.py - 40) / 25;
+                int row = (touch.py - 37) / 19;
                 int idx = row * 2 + col;
                 if (idx >= 0 && idx < THEME_COUNT) {
                     theme_set((dashboard_theme_id_t)idx);
                     layout_request_save_debounced();
                 }
-            } else if (touch.py >= 166 && touch.py <= 192) {
+            }
+            // #5 3-Slot Quick Drive Profiles Load (y=135..154)
+            else if (touch.py >= 135 && touch.py <= 155) {
+                int slot = (touch.px < 109) ? 0 : ((touch.px < 210) ? 1 : 2);
+                drive_profiles_apply_slot(slot);
+            }
+            // #5 Save / Rename Profile (swkbd) + #4 Stealth Night Toggle (y=157..176)
+            else if (touch.py >= 157 && touch.py <= 176) {
                 if (touch.px < 109) {
+                    drive_profiles_save_current_to_slot(g_drive_profiles.active_slot);
+                } else if (touch.px < 210) {
+                    drive_profiles_rename_slot_swkbd(g_drive_profiles.active_slot);
+                } else {
+                    day_night_toggle_stealth();
+                    layout_request_save_debounced();
+                }
+            }
+            // Row A (y=179..198): Auto D/N | Day | Ngt | #4 Stealth Auto-Prompt
+            else if (touch.py >= 179 && touch.py <= 198) {
+                if (touch.px < 84) {
                     day_night_toggle_enabled();
-                    if (!day_night_is_enabled()) {
-                        theme_set(cfg->theme);
-                    }
-                } else if (touch.px < 211) {
+                    if (!day_night_is_enabled()) theme_set(cfg->theme);
+                } else if (touch.px < 159) {
                     day_night_cycle_day_theme();
-                } else {
+                } else if (touch.px < 234) {
                     day_night_cycle_night_theme();
-                }
-                layout_save_to_sd();
-            } else if (touch.py >= 194 && touch.py <= 224) {
-                if (touch.px < 109) {
-                    layout_toggle_gravel_gui();
-                } else if (touch.px < 211) {
-                    layout_toggle_stereo_3d_depth();
                 } else {
-                    layout_toggle_driver_alerts_front_left();
+                    day_night_toggle_stealth_auto_prompt();
                 }
-                layout_save_to_sd();
+                layout_request_save_debounced();
+            }
+            // Row B (y=201..221): Gravel GUI | 3D Depth | FL Alerts
+            else if (touch.py >= 201 && touch.py <= 222) {
+                if (touch.px < 109) layout_toggle_gravel_gui();
+                else if (touch.px < 211) layout_toggle_stereo_3d_depth();
+                else layout_toggle_driver_alerts_front_left();
+                layout_request_save_debounced();
             }
             break;
 
@@ -2296,7 +2504,16 @@ void ui_handle_touch(touchPosition touch, u32 kDown) {
                 else if (touch.px < 236) controls_set_binding(p, btn, ACTION_TOGGLE_GRAVEL_GUI);
                 else controls_set_binding(p, btn, ACTION_NONE);
                 controls_save_to_sd();
-            } else if (touch.py >= 202 && touch.py <= 232) {
+            } else if (touch.py >= 179 && touch.py <= 201) {
+                // Pro V3.1 #12: FL Tactile Clicks (Left) | Touch Lock (Right)
+                if (touch.px < 160) {
+                    synth_toggle_tactile_clicks();
+                    if (synth_is_tactile_clicks_enabled()) synth_trigger_tactile_click();
+                } else {
+                    controls_toggle_touch_lock();
+                }
+                layout_request_save_debounced();
+            } else if (touch.py >= 203 && touch.py <= 226) {
                 if (touch.px < 160) {
                     controls_reset_page_defaults(p);
                     controls_save_to_sd();
@@ -2314,7 +2531,7 @@ void ui_handle_touch(touchPosition touch, u32 kDown) {
             if (touch.py >= 50 && touch.py <= 82) {
                 qr_manager_show_current_layout();
             } else if (touch.py >= 84 && touch.py <= 116) {
-                qr_manager_import_from_file("sdmc:/3ds/jetta_telemetry_pro_v3_0/import_qr.txt");
+                qr_manager_import_from_file("sdmc:/3ds/jetta_telemetry_pro_v3_1/import_qr.txt");
             } else if (touch.py >= 118 && touch.py <= 150) {
                 qr_manager_start_scanner();
             } else if (touch.py >= 168 && touch.py <= 198) {
@@ -2328,18 +2545,25 @@ void ui_handle_touch(touchPosition touch, u32 kDown) {
             break;
 
         case TAB_POWER:
-            if (touch.py >= 44 && touch.py <= 71) {
+            if (touch.py >= 42 && touch.py <= 65) {
                 power_saver_toggle();
-            } else if (touch.py >= 72 && touch.py <= 99) {
+            } else if (touch.py >= 67 && touch.py <= 89) {
                 power_cycle_fps_limit();
-            } else if (touch.py >= 102 && touch.py <= 188) {
+            } else if (touch.py >= 91 && touch.py <= 167) {
                 int col = (touch.px < 160) ? 0 : 1;
-                int row = (touch.py - 102) / 22;
+                int row = (touch.py - 91) / 19;
                 int idx = row * 2 + col;
                 if (idx >= 0 && idx < PWR_POLICY_COUNT) {
                     power_toggle_policy(idx);
                 }
-            } else if (touch.py >= 190 && touch.py <= 218) {
+            } else if (touch.py >= 170 && touch.py <= 191) {
+                // Pro V3.1 #1 RGB Hinge Notification LED Strip
+                if (touch.px < 84) led_alerts_toggle_master();
+                else if (touch.px < 159) led_alerts_toggle_alerts();
+                else if (touch.px < 234) led_alerts_toggle_nav_cues();
+                else led_alerts_toggle_shift_light();
+                layout_request_save_debounced();
+            } else if (touch.py >= 194 && touch.py <= 220) {
                 if (touch.px < 160) {
                     hw_model_t next_hw = (g_power.hw_model == HW_MODEL_OLD_3DS) ? HW_MODEL_NEW_3DS : HW_MODEL_OLD_3DS;
                     power_select_hw_model(next_hw);
@@ -2364,6 +2588,27 @@ void ui_handle_keys(u32 kDown, u32 kHeld) {
             power_prompt_dismiss();
             return;
         }
+    }
+    if (g_day_night.stealth_prompt_active) {
+        if (kDown & KEY_A) {
+            day_night_stealth_prompt_accept();
+            layout_request_save_debounced();
+            return;
+        }
+        if (kDown & KEY_B) {
+            day_night_stealth_prompt_dismiss();
+            return;
+        }
+    }
+    if (trip_summary_is_overlay_active() && (kDown & KEY_B)) {
+        trip_summary_dismiss_overlay();
+        return;
+    }
+    // #6 Safe 2-Step OBD-II Mode 04 DTC Clear Confirmation (Press X + Y while RPM == 0)
+    if (g_dtc_scanner.clear_armed && (kHeld & KEY_X) && (kHeld & KEY_Y)) {
+        float cur_rpm = telemetry_get_value(PID_ENGINE_RPM, UNITS_IMPERIAL);
+        dtc_scanner_confirm_clear(cur_rpm);
+        return;
     }
     controls_handle_keys((int)s_active_tab, kDown, kHeld);
 }

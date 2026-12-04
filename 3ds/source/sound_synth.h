@@ -44,6 +44,7 @@ typedef struct {
 
     // Driver Spatial Audio Routing (LHD VW Jetta SE: Front Left ONLY)
     bool  driver_alerts_front_left_only;
+    bool  tactile_clicks_enabled;    // Pro V3.1 #12: 15ms FL tactile button click (Default OFF)
 
     // Live Transient State Tracking
     float last_throttle;
@@ -89,6 +90,12 @@ void synth_trigger_nav_chime(int chime_type);
 void synth_trigger_driver_alert(driver_alert_type_t alert_type);
 void synth_set_driver_alerts_front_left_only(bool enabled);
 bool synth_is_driver_alerts_front_left_only(void);
+
+// Pro V3.1 #12: Eyes-Free Front-Left Tactile Button Click (STRICT DEFAULT: OFF)
+void synth_set_tactile_clicks_enabled(bool enabled);
+void synth_toggle_tactile_clicks(void);
+bool synth_is_tactile_clicks_enabled(void);
+void synth_trigger_tactile_click(void);
 
 extern sound_synth_config_t g_synth;
 

@@ -24,6 +24,11 @@
 #include "config_sync_server.h"
 #include "power_manager.h"
 #include "trip_logger.h"
+#include "led_alerts.h"
+#include "reverse_hud.h"
+#include "drive_profiles.h"
+#include "dtc_scanner.h"
+#include "trip_summary.h"
 
 #ifdef __cplusplus
 extern "C" {

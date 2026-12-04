@@ -71,6 +71,8 @@ typedef struct {
     bool    bottom_half_rate_enabled;
     bool    music_receiver_enabled;
     bool    spotify_remote_enabled;
+    bool    led_master_enabled;
+    bool    live_weather_enabled;
 } power_snapshot_t;
 
 typedef struct {

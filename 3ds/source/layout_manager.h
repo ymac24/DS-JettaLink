@@ -133,9 +133,24 @@ typedef struct {
     bool                 bottom_half_rate_enabled;
 
     // Pro V3.0 Connected Media Bridge (STRICT DEFAULTS: BOTH OFF)
-    bool                 music_receiver_enabled;      // Option 1: Wireless SD Music Drop (:8081)
+    bool                 music_receiver_enabled;      // Option 1 & #10: Wireless SD Drop/Files (:8081)
     bool                 spotify_remote_enabled;      // Option 2: Official Spotify Remote HUD
     uint8_t              media_source_mode;           // 0: AUTO, 1: SPOTIFY, 2: SD_LOCAL
+
+    // Pro V3.1 QoL, Diagnostics & Connected Features (Persistent User Choices)
+    bool                 led_master_enabled;          // #1 RGB Hinge LED Master (Default OFF)
+    bool                 led_alerts_enabled;          // #1 Safety/Camera/Ice LED Alerts
+    bool                 led_nav_cues_enabled;        // #1 Navigation Turn LED Cues
+    bool                 led_status_cues_enabled;     // #1 Upload/Spotify/Batt LED Pulses
+    bool                 led_shift_light_enabled;     // #1 Shift Light Sub-Toggle (STRICT Default OFF)
+    bool                 auto_reverse_hud_enabled;    // #3 Auto-Reverse Trajectory HUD (Default ON)
+    bool                 stealth_blackout_enabled;    // #4 Stealth Night Blackout (Default OFF)
+    bool                 stealth_auto_prompt_enabled; // #4 Time/Sunset/Headlight Prompt (Default OFF)
+    bool                 trip_summary_enabled;        // #8 Ignition-OFF Trip Summary (Default OFF)
+    bool                 last_parked_pin_enabled;     // #8 Auto Last Parked GPS Pin (Default OFF)
+    bool                 live_weather_enabled;        // #11 Open-Meteo Weather Fusion (Default OFF)
+    bool                 tactile_clicks_enabled;      // #12 FL Tactile Button Clicks (Default OFF)
+    bool                 touch_lock_enabled;          // #12 Touch Lock (Default OFF)
 
     // Connection configuration
     char wifi_ssid[32];

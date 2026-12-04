@@ -13,11 +13,15 @@
 #include "config_sync_server.h"
 #include "power_manager.h"
 #include "trip_logger.h"
+#include "drive_profiles.h"
+#include "led_alerts.h"
+#include "reverse_hud.h"
+#include "trip_summary.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define CONTROLS_CONFIG_PATH "sdmc:/3ds/jetta_telemetry_pro_v3_0/controls.cfg"
+#define CONTROLS_CONFIG_PATH "sdmc:/3ds/jetta_telemetry_pro_v3_1/controls.cfg"
 
 controls_state_t g_controls;
 static nav_verbosity_t s_last_unmuted_verbosity = NAV_VERBOSITY_DETAILED;
@@ -100,7 +104,12 @@ static const char* s_action_names[ACTION_COUNT] = {
     "[NET] Toggle Config Sync",
     "[PWR] Toggle Power Saver",
     "[PWR] Cycle FPS/UPS Cap",
-    "[LOG] Toggle Blackbox"
+    "[LOG] Toggle Blackbox",
+    "[UI] Toggle Stealth Night",
+    "[PROF] Cycle Drive Profile",
+    "[UI] Toggle Touch Lock",
+    "[LED] Toggle RGB Hinge LED",
+    "[REV] Toggle Auto-Reverse"
 };
 
 static const char* s_page_names[CTRL_MAX_PAGES] = {
@@ -229,6 +238,8 @@ void controls_init(void) {
     g_controls.editor_selected_page = TAB_NAVIGATION;
     g_controls.editor_selected_btn = CTRL_BTN_A;
     g_controls.capture_button_mode = false;
+    g_controls.touch_lock_enabled  = false; // Pro V3.1 #12: STRICT DEFAULT OFF
+    g_controls.select_hold_start_ms = 0;
     controls_reset_all_defaults();
     controls_load_from_sd();
 }
@@ -443,13 +454,70 @@ void controls_execute_action(ctrl_action_id_t action) {
         case ACTION_TOGGLE_TRIP_LOGGER:
             trip_logger_toggle();
             break;
+        case ACTION_TOGGLE_STEALTH_MODE:
+            day_night_toggle_stealth();
+            layout_request_save_debounced();
+            break;
+        case ACTION_CYCLE_DRIVE_PROFILE:
+            drive_profiles_cycle_next();
+            break;
+        case ACTION_TOGGLE_TOUCH_LOCK:
+            controls_toggle_touch_lock();
+            layout_request_save_debounced();
+            break;
+        case ACTION_TOGGLE_LED_MASTER:
+            led_alerts_toggle_master();
+            layout_request_save_debounced();
+            break;
+        case ACTION_TOGGLE_REVERSE_HUD:
+            reverse_hud_toggle();
+            layout_request_save_debounced();
+            break;
         default:
             break;
     }
 
+    synth_trigger_tactile_click();
     snprintf(g_controls.last_action_toast, sizeof(g_controls.last_action_toast),
              "CMD: %s", controls_get_action_name(action));
     g_controls.toast_timestamp_ms = osGetTime();
+}
+
+void controls_set_touch_lock(bool locked) {
+    g_controls.touch_lock_enabled = locked;
+    g_controls.select_hold_start_ms = 0;
+}
+
+void controls_toggle_touch_lock(void) {
+    controls_set_touch_lock(!g_controls.touch_lock_enabled);
+}
+
+bool controls_is_touch_locked(void) {
+    return g_controls.touch_lock_enabled;
+}
+
+void controls_update_touch_lock_hold(u32 kHeld) {
+    if (!g_controls.touch_lock_enabled) {
+        g_controls.select_hold_start_ms = 0;
+        return;
+    }
+    // Hold SELECT alone for 1 second to unlock touchscreen safely
+    if ((kHeld & KEY_SELECT) && !(kHeld & KEY_START)) {
+        u64 now = osGetTime();
+        if (g_controls.select_hold_start_ms == 0) {
+            g_controls.select_hold_start_ms = now;
+        } else if ((now - g_controls.select_hold_start_ms) >= 1000) {
+            g_controls.touch_lock_enabled = false;
+            g_controls.select_hold_start_ms = 0;
+            synth_trigger_tactile_click();
+            snprintf(g_controls.last_action_toast, sizeof(g_controls.last_action_toast),
+                     "TOUCH UNLOCKED");
+            g_controls.toast_timestamp_ms = (uint32_t)now;
+            layout_request_save_debounced();
+        }
+    } else {
+        g_controls.select_hold_start_ms = 0;
+    }
 }
 
 void controls_handle_keys(int active_page, u32 kDown, u32 kHeld) {

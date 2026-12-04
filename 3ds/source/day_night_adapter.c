@@ -1,4 +1,5 @@
 #include "day_night_adapter.h"
+#include "sound_synth.h"
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
@@ -22,6 +23,11 @@ void day_night_init(void) {
     g_day_night.internal_brightness_raw = 80;
     g_day_night.internal_brightness_pct = 50;
     g_day_night.glare_dim_alpha = 0;
+    // Pro V3.1 Stealth Night Blackout & Auto-Prompt: STRICT DEFAULT OFF
+    g_day_night.stealth_blackout_enabled    = false;
+    g_day_night.stealth_auto_prompt_enabled = false;
+    g_day_night.stealth_prompt_active       = false;
+    g_day_night.stealth_prompt_dismissed    = false;
     s_last_lcd_poll_ms = 0;
     strncpy(g_day_night.active_reason, "MANUAL", sizeof(g_day_night.active_reason) - 1);
 
@@ -98,6 +104,47 @@ uint8_t day_night_get_glare_dim_alpha(void) {
     return g_day_night.glare_dim_alpha;
 }
 
+void day_night_set_stealth_enabled(bool enabled) {
+    g_day_night.stealth_blackout_enabled = enabled;
+    if (enabled) {
+        g_day_night.stealth_prompt_active = false;
+    }
+}
+
+void day_night_toggle_stealth(void) {
+    day_night_set_stealth_enabled(!g_day_night.stealth_blackout_enabled);
+}
+
+bool day_night_is_stealth_enabled(void) {
+    return g_day_night.stealth_blackout_enabled;
+}
+
+void day_night_set_stealth_auto_prompt_enabled(bool enabled) {
+    g_day_night.stealth_auto_prompt_enabled = enabled;
+    if (!enabled) {
+        g_day_night.stealth_prompt_active = false;
+    }
+}
+
+void day_night_toggle_stealth_auto_prompt(void) {
+    day_night_set_stealth_auto_prompt_enabled(!g_day_night.stealth_auto_prompt_enabled);
+}
+
+bool day_night_is_stealth_auto_prompt_enabled(void) {
+    return g_day_night.stealth_auto_prompt_enabled;
+}
+
+void day_night_stealth_prompt_accept(void) {
+    g_day_night.stealth_prompt_active    = false;
+    g_day_night.stealth_prompt_dismissed = false;
+    g_day_night.stealth_blackout_enabled = true;
+}
+
+void day_night_stealth_prompt_dismiss(void) {
+    g_day_night.stealth_prompt_active    = false;
+    g_day_night.stealth_prompt_dismissed = true;
+}
+
 static float compute_solar_elevation_deg(float lat_deg, float lon_deg, int day_of_year, float local_hour_f) {
     (void)lon_deg;
     if (lat_deg < -85.0f || lat_deg > 85.0f || (lat_deg == 0.0f && lon_deg == 0.0f)) {
@@ -157,7 +204,28 @@ void day_night_update(bool headlights_on, float gps_lat, float gps_lon,
     }
 
     bool low_lcd_night = (g_day_night.internal_brightness_pct <= 25);
+    bool time_is_night = (local_hour_f >= 20.5f || local_hour_f < 5.5f);
     bool want_night = headlights_on || g_day_night.solar_is_night || low_lcd_night;
+    bool stealth_night_trigger = headlights_on || g_day_night.solar_is_night || time_is_night;
+
+    // Pro V3.1 Stealth Night Blackout Auto-Prompt (based on Time + Sunset + Headlights)
+    if (!stealth_night_trigger) {
+        g_day_night.stealth_prompt_dismissed = false;
+        g_day_night.stealth_prompt_active    = false;
+    } else if (g_day_night.stealth_auto_prompt_enabled &&
+               !g_day_night.stealth_blackout_enabled &&
+               !g_day_night.stealth_prompt_dismissed &&
+               !g_day_night.stealth_prompt_active) {
+        g_day_night.stealth_prompt_active = true;
+        if (headlights_on) {
+            strncpy(g_day_night.stealth_prompt_reason, "HEADLIGHTS ON", sizeof(g_day_night.stealth_prompt_reason) - 1);
+        } else if (g_day_night.solar_is_night) {
+            strncpy(g_day_night.stealth_prompt_reason, "SOLAR SUNSET", sizeof(g_day_night.stealth_prompt_reason) - 1);
+        } else {
+            strncpy(g_day_night.stealth_prompt_reason, "NIGHT HOURS", sizeof(g_day_night.stealth_prompt_reason) - 1);
+        }
+        synth_trigger_driver_alert(DRIVER_ALERT_NAV_POST);
+    }
 
     if (!g_day_night.enabled) {
         g_day_night.is_night_mode = want_night;

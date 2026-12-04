@@ -71,6 +71,11 @@ typedef enum {
     ACTION_TOGGLE_POWER_SAVER,
     ACTION_CYCLE_FPS_LIMIT,
     ACTION_TOGGLE_TRIP_LOGGER,
+    ACTION_TOGGLE_STEALTH_MODE,
+    ACTION_CYCLE_DRIVE_PROFILE,
+    ACTION_TOGGLE_TOUCH_LOCK,
+    ACTION_TOGGLE_LED_MASTER,
+    ACTION_TOGGLE_REVERSE_HUD,
     ACTION_COUNT
 } ctrl_action_id_t;
 
@@ -79,6 +84,8 @@ typedef struct {
     int  editor_selected_page;
     int  editor_selected_btn;
     bool capture_button_mode;
+    bool touch_lock_enabled;      // Pro V3.1 #12: STRICT DEFAULT OFF (Hold SELECT 1s to unlock)
+    u64  select_hold_start_ms;
     char last_action_toast[64];
     uint32_t toast_timestamp_ms;
 } controls_state_t;
@@ -94,6 +101,10 @@ ctrl_action_id_t controls_get_binding(int page_idx, ctrl_button_id_t btn);
 void controls_cycle_binding(int page_idx, ctrl_button_id_t btn, int delta);
 void controls_execute_action(ctrl_action_id_t action);
 void controls_handle_keys(int active_page, u32 kDown, u32 kHeld);
+void controls_update_touch_lock_hold(u32 kHeld);
+void controls_set_touch_lock(bool locked);
+void controls_toggle_touch_lock(void);
+bool controls_is_touch_locked(void);
 
 const char* controls_get_button_name(ctrl_button_id_t btn);
 const char* controls_get_action_name(ctrl_action_id_t action);

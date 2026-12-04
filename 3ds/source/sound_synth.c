@@ -102,6 +102,7 @@ void synth_init(void) {
     g_synth.engine_tone_volume = 0.65f;
     g_synth.sfx_volume = 0.80f;
     g_synth.driver_alerts_front_left_only = true;
+    g_synth.tactile_clicks_enabled = false; // Pro V3.1 #12: STRICT DEFAULT OFF
 
     // Allocate 16-bit stereo PCM buffer for Channel 1 (Engine Synth)
     s_synth_pcm_buffer = (int16_t*)linearAlloc(SYNTH_BUFFER_SAMPLES * 2 * sizeof(int16_t));
@@ -180,6 +181,28 @@ void synth_set_driver_alerts_front_left_only(bool enabled) {
 
 bool synth_is_driver_alerts_front_left_only(void) {
     return g_synth.driver_alerts_front_left_only;
+}
+
+void synth_set_tactile_clicks_enabled(bool enabled) {
+    g_synth.tactile_clicks_enabled = enabled;
+}
+
+void synth_toggle_tactile_clicks(void) {
+    g_synth.tactile_clicks_enabled = !g_synth.tactile_clicks_enabled;
+}
+
+bool synth_is_tactile_clicks_enabled(void) {
+    return g_synth.tactile_clicks_enabled;
+}
+
+void synth_trigger_tactile_click(void) {
+    if (!g_synth.tactile_clicks_enabled || !s_alert_ndsp_active) return;
+    u32 now = osGetTime();
+    // Never interrupt an active higher-priority safety/nav chime
+    if (now < s_nav_chime_end_time) return;
+    s_active_alert_type  = DRIVER_ALERT_NONE;
+    s_nav_chime_freq     = 1420.0f;
+    s_nav_chime_end_time = now + 22; // Crisp ~15-22ms Front-Left tactile tick
 }
 
 void synth_toggle_master(void) {

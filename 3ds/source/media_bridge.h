@@ -11,7 +11,8 @@ extern "C" {
 
 #define MEDIA_UDP_META_PORT   35556
 #define MEDIA_UDP_CMD_PORT    35557
-#define MEDIA_TCP_UPLOAD_PORT 8081
+#define MEDIA_UDP_AUX_PORT    35558 // Pro V3.1: DTC ('VWDT') & Live Weather ('VWWX') packets
+#define MEDIA_TCP_UPLOAD_PORT 8081  // Pro V3.0/V3.1: Music Drop & Path-Jailed SD Manager
 
 typedef enum {
     MEDIA_SOURCE_AUTO = 0,     // Spotify Remote when active, else SD Jukebox
@@ -21,12 +22,15 @@ typedef enum {
 } media_source_mode_t;
 
 typedef enum {
-    MEDIA_CMD_HELLO      = 0,
-    MEDIA_CMD_PLAY_PAUSE = 1,
-    MEDIA_CMD_NEXT       = 2,
-    MEDIA_CMD_PREV       = 3,
-    MEDIA_CMD_VOL_UP     = 4,
-    MEDIA_CMD_VOL_DOWN   = 5
+    MEDIA_CMD_HELLO       = 0,
+    MEDIA_CMD_PLAY_PAUSE  = 1,
+    MEDIA_CMD_NEXT        = 2,
+    MEDIA_CMD_PREV        = 3,
+    MEDIA_CMD_VOL_UP      = 4,
+    MEDIA_CMD_VOL_DOWN    = 5,
+    MEDIA_CMD_DTC_SCAN    = 6, // Pro V3.1: Trigger OBD-II Mode 03 scan on ESP32
+    MEDIA_CMD_DTC_CLEAR   = 7, // Pro V3.1: Trigger OBD-II Mode 04 clear (RPM=0 guarded)
+    MEDIA_CMD_WEATHER_CFG = 8  // Pro V3.1: Sync Live Weather enable flag (param=0/1)
 } media_cmd_t;
 
 typedef struct {
@@ -43,9 +47,10 @@ typedef struct {
 } spotify_remote_state_t;
 
 typedef struct {
-    // STRICT DEFAULTS: Both Option 1 and Option 2 are OFF by default
-    bool                music_receiver_enabled; // Option 1: Wireless SD Music Upload (:8081)
+    // STRICT DEFAULTS: All Connected V3.0/V3.1 features OFF by default
+    bool                music_receiver_enabled; // Option 1 & #10: Wireless SD Music/File Manager (:8081)
     bool                spotify_remote_enabled; // Option 2: Official Spotify Remote (:35556/:35557)
+    bool                live_weather_enabled;   // #11: Live Open-Meteo Weather & Road-Freeze Fusion
     media_source_mode_t source_mode;
 
     spotify_remote_state_t spotify;
@@ -67,7 +72,7 @@ void media_bridge_init(void);
 void media_bridge_cleanup(void);
 void media_bridge_update(void); // Non-blocking; safe to run on Core 1 worker thread
 
-// Option 1: Wireless DRM-Free Music Upload Receiver (OFF by default)
+// Option 1 & #10: Wireless DRM-Free Music Upload + Unified SD File Manager (OFF by default)
 void media_bridge_set_music_receiver_enabled(bool enabled);
 void media_bridge_toggle_music_receiver(void);
 bool media_bridge_is_music_receiver_enabled(void);
@@ -77,12 +82,19 @@ void media_bridge_set_spotify_remote_enabled(bool enabled);
 void media_bridge_toggle_spotify_remote(void);
 bool media_bridge_is_spotify_remote_enabled(void);
 
-// Source Routing & Command Dispatch
+// #11: Live Weather & Road-Freeze Fusion (OFF by default)
+void media_bridge_set_live_weather_enabled(bool enabled);
+void media_bridge_toggle_live_weather(void);
+bool media_bridge_is_live_weather_enabled(void);
+
+// Source Routing, Commands & Parked Pin Sync
 void media_bridge_cycle_source_mode(void);
 void media_bridge_set_source_mode(media_source_mode_t mode);
 const char* media_bridge_get_source_mode_name(void);
 bool media_bridge_is_spotify_active(void);
 bool media_bridge_send_cmd(media_cmd_t cmd, uint8_t param);
+bool media_bridge_send_raw_cmd(media_cmd_t cmd, uint8_t param);
+bool media_bridge_send_parked_pin(float lat, float lon);
 
 #ifdef __cplusplus
 }

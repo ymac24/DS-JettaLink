@@ -13,11 +13,14 @@
 #include "config_sync_server.h"
 #include "power_manager.h"
 #include "media_bridge.h"
+#include "led_alerts.h"
+#include "reverse_hud.h"
+#include "trip_summary.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define CONFIG_PATH "sdmc:/3ds/jetta_telemetry_pro_v3_0/layout.cfg"
+#define CONFIG_PATH "sdmc:/3ds/jetta_telemetry_pro_v3_1/layout.cfg"
 
 static layout_config_t s_config;
 static bool            s_save_pending = false;
@@ -151,6 +154,21 @@ void layout_reset_defaults(void) {
     s_config.spotify_remote_enabled        = false; // Option 2: Official Spotify Remote OFF by default
     s_config.media_source_mode             = (uint8_t)MEDIA_SOURCE_AUTO;
 
+    // Pro V3.1 QoL Features (All OFF by default EXCEPT #3 Auto-Reverse HUD ON by default)
+    s_config.led_master_enabled            = false;
+    s_config.led_alerts_enabled            = true;
+    s_config.led_nav_cues_enabled          = true;
+    s_config.led_status_cues_enabled       = true;
+    s_config.led_shift_light_enabled       = false; // STRICT DEFAULT OFF
+    s_config.auto_reverse_hud_enabled      = true;  // User choice #3: ON by default, persistent
+    s_config.stealth_blackout_enabled      = false;
+    s_config.stealth_auto_prompt_enabled   = false;
+    s_config.trip_summary_enabled          = false;
+    s_config.last_parked_pin_enabled       = false;
+    s_config.live_weather_enabled          = false;
+    s_config.tactile_clicks_enabled        = false;
+    s_config.touch_lock_enabled            = false;
+
     strncpy(s_config.wifi_ssid, "VW_JETTA_CAN", 31);
     strncpy(s_config.target_ip, "192.168.4.1", 31);
     s_config.target_port = 35000;
@@ -212,10 +230,25 @@ void layout_apply_to_subsystems(void) {
     config_sync_set_persist_enabled(s_config.config_sync_server_persist);
     config_sync_set_enabled(s_config.config_sync_server_enabled);
 
-    // Apply Pro V3.0 Connected Media Bridge (Both OFF by default)
+    // Apply Pro V3.0 Connected Media Bridge & Pro V3.1 QoL Subsystems
     media_bridge_set_source_mode((media_source_mode_t)s_config.media_source_mode);
     media_bridge_set_music_receiver_enabled(s_config.music_receiver_enabled);
     media_bridge_set_spotify_remote_enabled(s_config.spotify_remote_enabled);
+    media_bridge_set_live_weather_enabled(s_config.live_weather_enabled);
+
+    led_alerts_set_alerts_enabled(s_config.led_alerts_enabled);
+    led_alerts_set_nav_cues_enabled(s_config.led_nav_cues_enabled);
+    led_alerts_set_status_cues_enabled(s_config.led_status_cues_enabled);
+    led_alerts_set_shift_light_enabled(s_config.led_shift_light_enabled);
+    led_alerts_set_master_enabled(s_config.led_master_enabled);
+
+    reverse_hud_set_enabled(s_config.auto_reverse_hud_enabled);
+    day_night_set_stealth_enabled(s_config.stealth_blackout_enabled);
+    day_night_set_stealth_auto_prompt_enabled(s_config.stealth_auto_prompt_enabled);
+    trip_summary_set_enabled(s_config.trip_summary_enabled);
+    trip_summary_set_parked_pin_enabled(s_config.last_parked_pin_enabled);
+    synth_set_tactile_clicks_enabled(s_config.tactile_clicks_enabled);
+    controls_set_touch_lock(s_config.touch_lock_enabled);
 
     theme_set(s_config.theme);
 }
@@ -393,6 +426,19 @@ bool layout_load_from_sd(void) {
         else if (sscanf(line, "music_rx_en=%d", &ival) == 1) s_config.music_receiver_enabled = (ival != 0);
         else if (sscanf(line, "spotify_rem_en=%d", &ival) == 1) s_config.spotify_remote_enabled = (ival != 0);
         else if (sscanf(line, "media_src_mode=%d", &ival) == 1 && ival >= 0 && ival < MEDIA_SOURCE_COUNT) s_config.media_source_mode = (uint8_t)ival;
+        else if (sscanf(line, "led_master=%d", &ival) == 1) s_config.led_master_enabled = (ival != 0);
+        else if (sscanf(line, "led_alerts=%d", &ival) == 1) s_config.led_alerts_enabled = (ival != 0);
+        else if (sscanf(line, "led_nav=%d", &ival) == 1) s_config.led_nav_cues_enabled = (ival != 0);
+        else if (sscanf(line, "led_status=%d", &ival) == 1) s_config.led_status_cues_enabled = (ival != 0);
+        else if (sscanf(line, "led_shift=%d", &ival) == 1) s_config.led_shift_light_enabled = (ival != 0);
+        else if (sscanf(line, "auto_rev_hud=%d", &ival) == 1) s_config.auto_reverse_hud_enabled = (ival != 0);
+        else if (sscanf(line, "stealth_night=%d", &ival) == 1) s_config.stealth_blackout_enabled = (ival != 0);
+        else if (sscanf(line, "stealth_prompt=%d", &ival) == 1) s_config.stealth_auto_prompt_enabled = (ival != 0);
+        else if (sscanf(line, "trip_summary=%d", &ival) == 1) s_config.trip_summary_enabled = (ival != 0);
+        else if (sscanf(line, "parked_pin=%d", &ival) == 1) s_config.last_parked_pin_enabled = (ival != 0);
+        else if (sscanf(line, "live_weather=%d", &ival) == 1) s_config.live_weather_enabled = (ival != 0);
+        else if (sscanf(line, "tactile_clicks=%d", &ival) == 1) s_config.tactile_clicks_enabled = (ival != 0);
+        else if (sscanf(line, "touch_lock=%d", &ival) == 1) s_config.touch_lock_enabled = (ival != 0);
         else if (sscanf(line, "synth_volume=%f", &fval) == 1) s_config.synth_volume = fval;
         else if (sscanf(line, "target_ip=%31s", sval) == 1) strncpy(s_config.target_ip, sval, 31);
         else if (sscanf(line, "target_port=%d", &ival) == 1) s_config.target_port = (uint16_t)ival;
@@ -460,9 +506,22 @@ bool layout_save_to_sd(void) {
     s_config.music_receiver_enabled     = media_bridge_is_music_receiver_enabled();
     s_config.spotify_remote_enabled     = media_bridge_is_spotify_remote_enabled();
     s_config.media_source_mode          = (uint8_t)g_media_bridge.source_mode;
+    s_config.led_master_enabled         = led_alerts_is_master_enabled();
+    s_config.led_alerts_enabled         = g_led_alerts.alerts_enabled;
+    s_config.led_nav_cues_enabled       = g_led_alerts.nav_cues_enabled;
+    s_config.led_status_cues_enabled    = g_led_alerts.status_cues_enabled;
+    s_config.led_shift_light_enabled    = led_alerts_is_shift_light_enabled();
+    s_config.auto_reverse_hud_enabled   = reverse_hud_is_enabled();
+    s_config.stealth_blackout_enabled   = day_night_is_stealth_enabled();
+    s_config.stealth_auto_prompt_enabled= day_night_is_stealth_auto_prompt_enabled();
+    s_config.trip_summary_enabled       = trip_summary_is_enabled();
+    s_config.last_parked_pin_enabled    = trip_summary_is_parked_pin_enabled();
+    s_config.live_weather_enabled       = media_bridge_is_live_weather_enabled();
+    s_config.tactile_clicks_enabled     = synth_is_tactile_clicks_enabled();
+    s_config.touch_lock_enabled         = controls_is_touch_locked();
     s_config.theme                   = theme_get_current();
 
-    fprintf(f, "# Jetta 3DS Telemetry Pro V3.0 Configuration\n");
+    fprintf(f, "# Jetta 3DS Telemetry Pro V3.1 Configuration\n");
     fprintf(f, "style=%d\n", s_config.style);
     fprintf(f, "theme=%d\n", s_config.theme);
     fprintf(f, "units=%d\n", s_config.units);
@@ -527,6 +586,19 @@ bool layout_save_to_sd(void) {
     fprintf(f, "music_rx_en=%d\n", s_config.music_receiver_enabled ? 1 : 0);
     fprintf(f, "spotify_rem_en=%d\n", s_config.spotify_remote_enabled ? 1 : 0);
     fprintf(f, "media_src_mode=%d\n", (int)s_config.media_source_mode);
+    fprintf(f, "led_master=%d\n", s_config.led_master_enabled ? 1 : 0);
+    fprintf(f, "led_alerts=%d\n", s_config.led_alerts_enabled ? 1 : 0);
+    fprintf(f, "led_nav=%d\n", s_config.led_nav_cues_enabled ? 1 : 0);
+    fprintf(f, "led_status=%d\n", s_config.led_status_cues_enabled ? 1 : 0);
+    fprintf(f, "led_shift=%d\n", s_config.led_shift_light_enabled ? 1 : 0);
+    fprintf(f, "auto_rev_hud=%d\n", s_config.auto_reverse_hud_enabled ? 1 : 0);
+    fprintf(f, "stealth_night=%d\n", s_config.stealth_blackout_enabled ? 1 : 0);
+    fprintf(f, "stealth_prompt=%d\n", s_config.stealth_auto_prompt_enabled ? 1 : 0);
+    fprintf(f, "trip_summary=%d\n", s_config.trip_summary_enabled ? 1 : 0);
+    fprintf(f, "parked_pin=%d\n", s_config.last_parked_pin_enabled ? 1 : 0);
+    fprintf(f, "live_weather=%d\n", s_config.live_weather_enabled ? 1 : 0);
+    fprintf(f, "tactile_clicks=%d\n", s_config.tactile_clicks_enabled ? 1 : 0);
+    fprintf(f, "touch_lock=%d\n", s_config.touch_lock_enabled ? 1 : 0);
     fprintf(f, "synth_volume=%.2f\n", s_config.synth_volume);
     fprintf(f, "target_ip=%s\n", s_config.target_ip);
     fprintf(f, "target_port=%d\n", s_config.target_port);
@@ -601,6 +673,19 @@ bool layout_export_qr_string(char* out_buf, size_t buf_len) {
     s_config.music_receiver_enabled     = media_bridge_is_music_receiver_enabled();
     s_config.spotify_remote_enabled     = media_bridge_is_spotify_remote_enabled();
     s_config.media_source_mode          = (uint8_t)g_media_bridge.source_mode;
+    s_config.led_master_enabled         = led_alerts_is_master_enabled();
+    s_config.led_alerts_enabled         = g_led_alerts.alerts_enabled;
+    s_config.led_nav_cues_enabled       = g_led_alerts.nav_cues_enabled;
+    s_config.led_status_cues_enabled    = g_led_alerts.status_cues_enabled;
+    s_config.led_shift_light_enabled    = led_alerts_is_shift_light_enabled();
+    s_config.auto_reverse_hud_enabled   = reverse_hud_is_enabled();
+    s_config.stealth_blackout_enabled   = day_night_is_stealth_enabled();
+    s_config.stealth_auto_prompt_enabled= day_night_is_stealth_auto_prompt_enabled();
+    s_config.trip_summary_enabled       = trip_summary_is_enabled();
+    s_config.last_parked_pin_enabled    = trip_summary_is_parked_pin_enabled();
+    s_config.live_weather_enabled       = media_bridge_is_live_weather_enabled();
+    s_config.tactile_clicks_enabled     = synth_is_tactile_clicks_enabled();
+    s_config.touch_lock_enabled         = controls_is_touch_locked();
     s_config.theme                   = theme_get_current();
 
     // Pack 24 base + 8 extended boolean flags into single 32-bit word
@@ -650,6 +735,19 @@ bool layout_export_qr_string(char* out_buf, size_t buf_len) {
     if (s_config.music_receiver_enabled)        ext_flags |= (1UL << 8);
     if (s_config.spotify_remote_enabled)        ext_flags |= (1UL << 9);
     ext_flags |= ((uint32_t)(s_config.media_source_mode & 0x3) << 10);
+    if (s_config.led_master_enabled)            ext_flags |= (1UL << 12);
+    if (s_config.led_alerts_enabled)            ext_flags |= (1UL << 13);
+    if (s_config.led_nav_cues_enabled)          ext_flags |= (1UL << 14);
+    if (s_config.led_status_cues_enabled)       ext_flags |= (1UL << 15);
+    if (s_config.led_shift_light_enabled)       ext_flags |= (1UL << 16);
+    if (s_config.auto_reverse_hud_enabled)      ext_flags |= (1UL << 17);
+    if (s_config.stealth_blackout_enabled)      ext_flags |= (1UL << 18);
+    if (s_config.stealth_auto_prompt_enabled)   ext_flags |= (1UL << 19);
+    if (s_config.trip_summary_enabled)          ext_flags |= (1UL << 20);
+    if (s_config.last_parked_pin_enabled)       ext_flags |= (1UL << 21);
+    if (s_config.live_weather_enabled)          ext_flags |= (1UL << 22);
+    if (s_config.tactile_clicks_enabled)        ext_flags |= (1UL << 23);
+    if (s_config.touch_lock_enabled)            ext_flags |= (1UL << 24);
 
     // Pack 8 gauge slot PIDs (4 bits each = 32-bit word)
     uint32_t slot_mask = 0;
@@ -658,7 +756,7 @@ bool layout_export_qr_string(char* out_buf, size_t buf_len) {
     }
 
     snprintf(out_buf, buf_len,
-             "VW30:%d:%d:%d:%d:%.2f:%.2f:%.2f:%.2f:%.2f:%.2f:%lX:%.2f:%d:%lu:%d:%.2f:%d:%d:%d:%08lX:%d:%d:%lX:%d:%d",
+             "VW31:%d:%d:%d:%d:%.2f:%.2f:%.2f:%.2f:%.2f:%.2f:%lX:%.2f:%d:%lu:%d:%.2f:%d:%d:%d:%08lX:%d:%d:%lX:%d:%d",
              s_config.style, s_config.theme, s_config.units, s_config.conn_mode,
              s_config.gauge_scale, s_config.tile_scale, s_config.text_scale,
              s_config.model_3d_scale, s_config.shift_bar_scale, s_config.map_scale,
@@ -675,8 +773,9 @@ bool layout_export_qr_string(char* out_buf, size_t buf_len) {
 bool layout_import_qr_string(const char* in_str) {
     if (!in_str) return false;
 
-    // Check for V3.0 / V2.5 / V2.4 format with all features
-    if (strncmp(in_str, "VW30:", 5) == 0 || strncmp(in_str, "VW25:", 5) == 0 || strncmp(in_str, "VW24:", 5) == 0) {
+    // Check for V3.1 / V3.0 / V2.5 / V2.4 format with all features
+    if (strncmp(in_str, "VW31:", 5) == 0 || strncmp(in_str, "VW30:", 5) == 0 ||
+        strncmp(in_str, "VW25:", 5) == 0 || strncmp(in_str, "VW24:", 5) == 0) {
         int style, theme, units, conn, mii_m, synth_t, sl_src, sl_val, verb;
         int sp_l = 0, sp_r = 1;
         int day_thm = THEME_VW_INDIGO, ngt_thm = THEME_STEALTH_OLED_RED;
@@ -747,7 +846,7 @@ bool layout_import_qr_string(const char* in_str) {
                 s_config.config_sync_server_enabled = (s_config.config_sync_server_persist && ((ext_flags & (1UL << 3)) != 0));
                 if (day_thm >= 0 && day_thm < THEME_COUNT) s_config.auto_day_theme = (dashboard_theme_id_t)day_thm;
                 if (ngt_thm >= 0 && ngt_thm < THEME_COUNT) s_config.auto_night_theme = (dashboard_theme_id_t)ngt_thm;
-                if (strncmp(in_str, "VW30:", 5) == 0 || strncmp(in_str, "VW25:", 5) == 0) {
+                if (strncmp(in_str, "VW31:", 5) == 0 || strncmp(in_str, "VW30:", 5) == 0 || strncmp(in_str, "VW25:", 5) == 0) {
                     s_config.hw_model = ((ext_flags & (1UL << 4)) != 0) ? 1 : 0;
                     s_config.bottom_half_rate_enabled = ((ext_flags & (1UL << 6)) != 0);
                     s_config.hw_model_selected = ((ext_flags & (1UL << 7)) != 0);
@@ -758,11 +857,26 @@ bool layout_import_qr_string(const char* in_str) {
                     g_power.power_saver_active = s_config.power_saver_enabled;
                     power_saver_save_to_sd();
                 }
-                if (strncmp(in_str, "VW30:", 5) == 0) {
+                if (strncmp(in_str, "VW31:", 5) == 0 || strncmp(in_str, "VW30:", 5) == 0) {
                     s_config.music_receiver_enabled = ((ext_flags & (1UL << 8)) != 0);
                     s_config.spotify_remote_enabled = ((ext_flags & (1UL << 9)) != 0);
                     uint8_t msrc = (uint8_t)((ext_flags >> 10) & 0x3);
                     if (msrc < MEDIA_SOURCE_COUNT) s_config.media_source_mode = msrc;
+                }
+                if (strncmp(in_str, "VW31:", 5) == 0) {
+                    s_config.led_master_enabled          = ((ext_flags & (1UL << 12)) != 0);
+                    s_config.led_alerts_enabled          = ((ext_flags & (1UL << 13)) != 0);
+                    s_config.led_nav_cues_enabled        = ((ext_flags & (1UL << 14)) != 0);
+                    s_config.led_status_cues_enabled     = ((ext_flags & (1UL << 15)) != 0);
+                    s_config.led_shift_light_enabled     = ((ext_flags & (1UL << 16)) != 0);
+                    s_config.auto_reverse_hud_enabled    = ((ext_flags & (1UL << 17)) != 0);
+                    s_config.stealth_blackout_enabled    = ((ext_flags & (1UL << 18)) != 0);
+                    s_config.stealth_auto_prompt_enabled = ((ext_flags & (1UL << 19)) != 0);
+                    s_config.trip_summary_enabled        = ((ext_flags & (1UL << 20)) != 0);
+                    s_config.last_parked_pin_enabled     = ((ext_flags & (1UL << 21)) != 0);
+                    s_config.live_weather_enabled        = ((ext_flags & (1UL << 22)) != 0);
+                    s_config.tactile_clicks_enabled      = ((ext_flags & (1UL << 23)) != 0);
+                    s_config.touch_lock_enabled          = ((ext_flags & (1UL << 24)) != 0);
                 }
             }
 

@@ -26,6 +26,11 @@
 #include "trip_logger.h"
 #include "worker_thread.h"
 #include "media_bridge.h"
+#include "led_alerts.h"
+#include "reverse_hud.h"
+#include "drive_profiles.h"
+#include "dtc_scanner.h"
+#include "trip_summary.h"
 #include "ui.h"
 #include "qr_manager.h"
 
@@ -44,7 +49,7 @@ int main(int argc, char* argv[]) {
     C3D_RenderTarget* top_right = C2D_CreateScreenTarget(GFX_TOP, GFX_RIGHT);
     C3D_RenderTarget* bottom    = C2D_CreateScreenTarget(GFX_BOTTOM, GFX_LEFT);
 
-    // Initialize all Pro V3.0 subsystems
+    // Initialize all Pro V3.1 subsystems
     theme_init();
     ui_init();
     qr_manager_init();
@@ -52,6 +57,11 @@ int main(int argc, char* argv[]) {
     nav_init();
     audio_init();
     media_bridge_init();
+    led_alerts_init();
+    reverse_hud_init();
+    drive_profiles_init();
+    dtc_scanner_init();
+    trip_summary_init();
     synth_init();
     safety_monitor_init();
     fuel_coach_init();
@@ -231,6 +241,29 @@ int main(int argc, char* argv[]) {
         day_night_update(headlights_on, nav_lat, nav_lon, s_cached_yday, local_hour_f);
         config_sync_update();
 
+        // Pro V3.1 Subsystems Update (Auto-Reverse, DTC Scanner, Trip Summary/Pin, RGB LED, Touch Lock)
+        reverse_hud_update(current_gear, steering_deg, speed_mph, doors_mask);
+        dtc_scanner_update(rpm);
+        trip_summary_update(rpm, speed_mph, ect_c, atf_c, g_telemetry.values[PID_OIL_TEMP],
+                            g_brake_thermal.rotor_temp_f, ecu_volt,
+                            g_fuel_coach.trip_distance_miles, g_fuel_coach.avg_trip_mpg,
+                            g_fuel_coach.trip_fuel_cost, nav_lat, nav_lon, gps_fix);
+        controls_update_touch_lock_hold(kHeld);
+
+        static uint32_t s_prev_nav_callout_ts = 0;
+        if (g_nav.active_callout.is_active && g_nav.active_callout.trigger_timestamp_ms != s_prev_nav_callout_ts) {
+            s_prev_nav_callout_ts = g_nav.active_callout.trigger_timestamp_ms;
+            led_alerts_trigger_nav_pulse();
+        }
+        bool crit_led = (g_brake_thermal.enabled && g_brake_thermal.fade_alert) ||
+                        (g_powertrain.cold_protection_enabled && g_powertrain.cold_warning_trigger) ||
+                        (ect_c > 107.0f) || (g_dtc_scanner.code_count > 0);
+        bool low_batt_led = (!g_power.ac_charging && g_power.battery_level > 0 && g_power.battery_level <= 2);
+        led_alerts_update(rpm, current_gear, crit_led,
+                          (g_env_grade.black_ice_enabled && g_env_grade.ice_warning_active),
+                          (g_safety.camera_alerts_enabled && g_safety.active_alert.active),
+                          low_batt_led);
+
         // Edge-triggered Front-Left Driver Audio Alerts for Brake Thermal & Powertrain
         static bool s_prev_fade_alert = false;
         static bool s_prev_cold_alert = false;
@@ -290,8 +323,9 @@ int main(int argc, char* argv[]) {
             ui_render_top_screen(GFX_TOP, GFX_RIGHT);
         }
 
-        // Bottom Screen (Throttles to 30Hz idle when enabled; wakes to 60Hz on touch/keys)
-        if (power_should_render_bottom(kDown, kHeld) || g_power.low_battery_prompt_active) {
+        // Bottom Screen (Throttles to 30Hz idle when enabled; wakes to 60Hz on touch/keys/prompts)
+        if (power_should_render_bottom(kDown, kHeld) || g_power.low_battery_prompt_active ||
+            g_day_night.stealth_prompt_active) {
             C2D_TargetClear(bottom, C2D_Color32(15, 15, 20, 255));
             C2D_SceneBegin(bottom);
             ui_render_bottom_screen();
@@ -320,6 +354,11 @@ int main(int argc, char* argv[]) {
     fuel_coach_cleanup();
     safety_monitor_cleanup();
     synth_cleanup();
+    trip_summary_cleanup();
+    dtc_scanner_cleanup();
+    drive_profiles_cleanup();
+    reverse_hud_cleanup();
+    led_alerts_cleanup();
     media_bridge_cleanup();
     audio_cleanup();
     nav_cleanup();
