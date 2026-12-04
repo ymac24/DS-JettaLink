@@ -8,17 +8,40 @@
 #include "layout_manager.h"
 #include "navigation.h"
 #include "audio_player.h"
+#include "sound_synth.h"
+#include "safety_monitor.h"
+#include "fuel_coach.h"
+#include "mii_copilot.h"
+#include "maintenance.h"
+#include "speed_limit.h"
+#include "powertrain_health.h"
+#include "brake_thermal.h"
+#include "env_grade_advisor.h"
+#include "controls_manager.h"
+#include "dead_reckoning.h"
+#include "battery_monitor.h"
+#include "day_night_adapter.h"
+#include "config_sync_server.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
+// Stereoscopic 3D Depth Layers (D.1)
+#define STEREO_DEPTH_BG_FAR     (-0.6f) // Deep Background: Map, terrain, bezels
+#define STEREO_DEPTH_MID_FOCAL  ( 0.0f) // Focal Plane: 3D chassis, centerlines, Mii
+#define STEREO_DEPTH_FG_POPOUT  (+0.5f) // Pop-Out HUD: Digital speedo, badges & alerts
+
 typedef enum {
     TAB_GAUGES = 0,
     TAB_NAVIGATION,
-    TAB_MUSIC_JUKEBOX,
+    TAB_JUKEBOX_SYNTH,
+    TAB_SAFETY_COACH,
+    TAB_MII_COPILOT,
+    TAB_SERVICE,
     TAB_SCALE,
     TAB_STYLES,
+    TAB_CONTROLS,
     TAB_SHARE_QR,
     TAB_COUNT
 } bottom_tab_t;
@@ -32,7 +55,9 @@ void ui_render_bottom_screen(void);
 
 // Touch & Key Input Handling
 void ui_handle_touch(touchPosition touch, u32 kDown);
-void ui_handle_keys(u32 kDown);
+void ui_handle_keys(u32 kDown, u32 kHeld);
+bottom_tab_t ui_get_active_tab(void);
+void ui_cycle_tab(int delta);
 
 #ifdef __cplusplus
 }

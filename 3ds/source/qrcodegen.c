@@ -53,21 +53,32 @@ static void setModule(uint8_t qrcode[], int x, int y, bool isDark) {
     }
 }
 
-// Basic QR code generator helper for layouts (version 1-4, medium ECC)
+// Flexible QR code generator helper for layouts (supports up to 512 bytes)
 bool qrcodegen_encodeText(const char *text, uint8_t tempBuffer[], uint8_t qrcode[],
     enum qrcodegen_Ecc ecc, int minVersion, int maxVersion, enum qrcodegen_Mask mask, bool boostEcl) {
     
     (void)tempBuffer;
     (void)mask;
     (void)boostEcl;
+    (void)ecc;
 
+    if (!text || !qrcode) return false;
     size_t len = strlen(text);
-    if (len == 0 || len > 120) return false;
+    if (len == 0 || len > 512) return false;
 
-    // Fixed version 3 (29x29) or version 4 (33x33) for layout sharing string
-    int version = (len < 50) ? 3 : 4;
+    int version = 3;
+    if (len > 320) version = 12;
+    else if (len > 220) version = 10;
+    else if (len > 160) version = 8;
+    else if (len > 110) version = 7;
+    else if (len > 75)  version = 6;
+    else if (len > 45)  version = 5;
+    else if (len > 25)  version = 4;
+
     if (version < minVersion) version = minVersion;
     if (version > maxVersion) version = maxVersion;
+    if (version < qrcodegen_VERSION_MIN) version = qrcodegen_VERSION_MIN;
+    if (version > qrcodegen_VERSION_MAX) version = qrcodegen_VERSION_MAX;
 
     int size = version * 4 + 17;
     qrcode[0] = (uint8_t)size;

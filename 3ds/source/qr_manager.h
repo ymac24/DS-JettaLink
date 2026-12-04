@@ -19,8 +19,12 @@ void qr_manager_init(void);
 void qr_manager_cleanup(void);
 
 void qr_manager_show_current_layout(void);
+void qr_manager_generate(const char* qr_str, const char* title);
 void qr_manager_start_scanner(void);
 void qr_manager_close(void);
+
+bool qr_manager_import_from_file(const char* filepath);
+const char* qr_manager_get_last_status(void);
 
 qr_view_state_t qr_manager_get_state(void);
 void qr_manager_render_bottom_screen(void);

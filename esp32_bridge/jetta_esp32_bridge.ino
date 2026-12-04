@@ -1,5 +1,5 @@
 /*
- * 2013 VW Jetta SE (2.5L 07K, Automatic) — ESP32 Deep CAN + GPS Bridge (Pro V2.0)
+ * 2013 VW Jetta SE (2.5L 07K, Automatic) — ESP32 Deep CAN + GPS Bridge (Pro V2.4)
  * 
  * Hardware:
  *   - ESP32 Development Board (ESP32-WROOM-32 / S3)

@@ -266,7 +266,7 @@ static void update_esp32_mode(void) {
     socklen_t sender_len = sizeof(sender);
 
     ssize_t len = recvfrom(s_socket_fd, &pkt, sizeof(pkt), 0, (struct sockaddr*)&sender, &sender_len);
-    if (len == sizeof(esp32_telemetry_packet_t) && pkt.magic == 0x56574342) { // 'VWCB' Pro V2
+    if (len == sizeof(esp32_telemetry_packet_t) && (pkt.magic == 0x56574342 || pkt.magic == 0x56574333)) { // 'VWCB' or 'VWC3' Pro V2.3
         g_telemetry.conn_status = CONN_CONNECTED;
         snprintf(g_telemetry.status_message, sizeof(g_telemetry.status_message), "ESP32 CAN+GPS Live (50Hz)");
 

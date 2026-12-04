@@ -1,6 +1,7 @@
 #include "ui.h"
 #include "qr_manager.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <math.h>
 #include <string.h>
 
@@ -8,14 +9,10 @@
 
 static C2D_TextBuf s_text_buf;
 static bottom_tab_t s_active_tab = TAB_GAUGES;
-static int s_editing_slot = -1;
-static int s_pid_scroll_offset = 0;
 
 void ui_init(void) {
     s_text_buf = C2D_TextBufNew(4096);
     s_active_tab = TAB_GAUGES;
-    s_editing_slot = -1;
-    s_pid_scroll_offset = 0;
 }
 
 void ui_cleanup(void) {
@@ -23,6 +20,22 @@ void ui_cleanup(void) {
         C2D_TextBufDelete(s_text_buf);
         s_text_buf = NULL;
     }
+}
+
+bottom_tab_t ui_get_active_tab(void) {
+    return s_active_tab;
+}
+
+void ui_cycle_tab(int delta) {
+    int next = ((int)s_active_tab + delta + TAB_COUNT) % TAB_COUNT;
+    s_active_tab = (bottom_tab_t)next;
+}
+
+// D.1 Stereoscopic 3D Depth Layering (Negative = recessed BG, Positive = pop-out FG HUD)
+static float stereo_layer_offset(gfx3dSide_t side, float slider, float depth_layer, bool enabled) {
+    if (!enabled || slider <= 0.001f) return 0.0f;
+    float eye_sign = (side == GFX_LEFT) ? 1.0f : -1.0f;
+    return eye_sign * depth_layer * slider * 10.0f;
 }
 
 static void draw_label(float x, float y, float z, float size, u32 color, const char* str) {
@@ -98,164 +111,797 @@ static void draw_circular_gauge(float cx, float cy, float radius, float val, flo
 }
 
 // -------------------------------------------------------------
-// Layout 8: Full-Screen Satellite Navigation Map (Method 3)
+// Layout 4: 3D Wireframe Jetta + Mii Co-Pilot in Cockpit
 // -------------------------------------------------------------
-static void render_layout_nav_full(float slider, gfx3dSide_t side, const theme_palette_t* pal, layout_config_t* cfg) {
-    // Top Turn Banner (Height: 50px)
-    nav_render_turn_banner(0, 0, 400.0f, 50.0f);
+static void render_layout_3d_car(float parallax, const theme_palette_t* pal, layout_config_t* cfg) {
+    float cx = 200.0f + parallax * 3.0f;
+    float cy = 120.0f;
+    float scale = cfg->model_3d_scale;
 
-    // Turn info text
-    if (g_nav.is_navigating) {
-        nav_step_t* step = &g_nav.steps[g_nav.current_step_index];
-        char dist_buf[32];
-        if (g_nav.distance_to_next_turn_m > 1609.0f) {
-            snprintf(dist_buf, sizeof(dist_buf), "In %.1f mi", g_nav.distance_to_next_turn_m * 0.000621371f);
-        } else {
-            snprintf(dist_buf, sizeof(dist_buf), "In %.0f ft", g_nav.distance_to_next_turn_m * 3.28084f);
-        }
-        draw_label(55.0f, 10.0f, 0.5f, 0.50f, pal->text_primary, dist_buf);
-        draw_label(55.0f, 26.0f, 0.5f, 0.42f, pal->text_secondary, step->street_name);
+    // Draw top-down wireframe chassis
+    u32 wire_col = pal->dial_tick_major;
+    float w = 60.0f * scale;
+    float h = 120.0f * scale;
 
-        // Speed badge in corner
-        float spd = telemetry_get_value(PID_VEHICLE_SPEED, cfg->units);
-        char spd_b[16];
-        snprintf(spd_b, sizeof(spd_b), "%.0f %s", spd, telemetry_get_unit(PID_VEHICLE_SPEED, cfg->units));
-        draw_label(320.0f, 14.0f, 0.5f, 0.60f, pal->needle_color, spd_b);
-    } else {
-        draw_label(30.0f, 16.0f, 0.5f, 0.48f, pal->text_primary, "GPS ACTIVE — NO ROUTE SET (Select destination on touch)");
+    // Outer car body perimeter
+    C2D_DrawRectSolid(cx - w, cy - h, 0.2f, w * 2.0f, h * 2.0f, pal->dial_face);
+    C2D_DrawLine(cx - w, cy - h, wire_col, cx + w, cy - h, wire_col, 2.0f, 0.25f);
+    C2D_DrawLine(cx + w, cy - h, wire_col, cx + w, cy + h, wire_col, 2.0f, 0.25f);
+    C2D_DrawLine(cx + w, cy + h, wire_col, cx - w, cy + h, wire_col, 2.0f, 0.25f);
+    C2D_DrawLine(cx - w, cy + h, wire_col, cx - w, cy - h, wire_col, 2.0f, 0.25f);
+
+    // Windshield & Rear glass lines
+    C2D_DrawLine(cx - w * 0.8f, cy - h * 0.3f, wire_col, cx + w * 0.8f, cy - h * 0.3f, wire_col, 2.0f, 0.25f);
+    C2D_DrawLine(cx - w * 0.8f, cy + h * 0.4f, wire_col, cx + w * 0.8f, cy + h * 0.4f, wire_col, 2.0f, 0.25f);
+
+    // Front wheels (Steerable from G85 Steering Angle PID)
+    float steer_rad = (g_telemetry.values[PID_STEERING_ANGLE] * 0.08f) * DEG2RAD;
+    float cos_s = cosf(steer_rad);
+    float sin_s = sinf(steer_rad);
+    float tw = 10.0f * scale;
+    float th = 24.0f * scale;
+
+    // Front Left Tire
+    C2D_DrawRectSolid((cx - w - 8.0f) + sin_s * 4.0f, (cy - h * 0.65f) - cos_s * 4.0f, 0.3f, tw, th, pal->cluster_bezel);
+    // Front Right Tire
+    C2D_DrawRectSolid((cx + w - 2.0f) + sin_s * 4.0f, (cy - h * 0.65f) - cos_s * 4.0f, 0.3f, tw, th, pal->cluster_bezel);
+    // Rear Tires
+    C2D_DrawRectSolid(cx - w - 8.0f, cy + h * 0.65f, 0.3f, tw, th, pal->cluster_bezel);
+    C2D_DrawRectSolid(cx + w - 2.0f, cy + h * 0.65f, 0.3f, tw, th, pal->cluster_bezel);
+
+    // Seated Mii Co-Pilot rendering inside car cockpit
+    if (g_mii.mode == MII_MODE_INSIDE_CAR) {
+        mii_copilot_render_top(cx, cy, scale);
     }
 
-    // Moving Map Display (Height: 190px)
-    nav_render_top_map(0, 50.0f, 400.0f, 190.0f, cfg->map_scale);
+    draw_label(20.0f, 20.0f, 0.5f, 0.45f, pal->text_primary, "2013 JETTA 2.5L SE - 3D CHASSIS");
+    if (g_mii.mode == MII_MODE_INSIDE_CAR) {
+        draw_label(20.0f, 38.0f, 0.5f, 0.38f, pal->needle_color, "Mii Co-Pilot: SEATED IN COCKPIT");
+    }
 }
 
 // -------------------------------------------------------------
-// Layout 9: Split Screen (Left: Map/Turn, Right: Jetta Gauges)
+// Layout 11: Speed Camera Distance & 4-Wheel Tire Imbalance Radar
 // -------------------------------------------------------------
-static void render_layout_nav_split(float slider, gfx3dSide_t side, const theme_palette_t* pal, layout_config_t* cfg) {
-    float parallax = (side == GFX_LEFT ? -1.0f : 1.0f) * slider * 3.0f;
-
-    // Left Half: Moving Map & Next Turn (200px wide)
-    nav_render_top_map(0, 0, 196.0f, 185.0f, cfg->map_scale * 0.85f);
-    nav_render_turn_banner(0, 185.0f, 196.0f, 55.0f);
-
-    if (g_nav.is_navigating) {
-        nav_step_t* step = &g_nav.steps[g_nav.current_step_index];
-        draw_label(50.0f, 192.0f, 0.5f, 0.42f, pal->text_primary, nav_get_maneuver_text(step->maneuver));
-        draw_label(50.0f, 208.0f, 0.5f, 0.38f, pal->text_secondary, step->street_name);
-    } else {
-        draw_label(20.0f, 202.0f, 0.5f, 0.40f, pal->text_secondary, "GPS Tracking Ready");
-    }
-
-    // Right Half: 2013 Jetta 2.5L Gauge Cluster (200px wide)
-    // Speedometer Dial
-    float spd = telemetry_get_value(PID_VEHICLE_SPEED, cfg->units);
-    draw_circular_gauge(298.0f, 85.0f, 60.0f, spd, 0, 160, 85, 120, "SPEED",
-                        telemetry_get_unit(PID_VEHICLE_SPEED, cfg->units), parallax, pal, cfg->gauge_scale * 0.85f);
-
-    // Current Gear Box
-    vag_gear_t gear = (vag_gear_t)(int)g_telemetry.values[PID_CURRENT_GEAR];
-    C2D_DrawRectSolid(202.0f, 160.0f, 0.2f, 90.0f, 75.0f, pal->dial_face);
-    draw_label(235.0f, 168.0f, 0.5f, 1.2f, pal->needle_color, telemetry_get_gear_string(gear));
-    draw_label(210.0f, 214.0f, 0.5f, 0.38f, pal->text_secondary, "09G TRANSMISSION");
-
-    // Engine RPM / Coolant Mini Block
-    float rpm = telemetry_get_value(PID_ENGINE_RPM, cfg->units);
-    float ect = telemetry_get_value(PID_COOLANT_TEMP, cfg->units);
-    C2D_DrawRectSolid(300.0f, 160.0f, 0.2f, 96.0f, 75.0f, pal->dial_face);
-
-    char r_buf[32], e_buf[32];
-    snprintf(r_buf, sizeof(r_buf), "%.0f RPM", rpm);
-    snprintf(e_buf, sizeof(e_buf), "ECT: %.0f%s", ect, telemetry_get_unit(PID_COOLANT_TEMP, cfg->units));
-    draw_label(308.0f, 172.0f, 0.5f, 0.45f, (rpm >= 6200.0f) ? pal->redline_color : pal->text_primary, r_buf);
-    draw_label(308.0f, 202.0f, 0.5f, 0.42f, pal->text_secondary, e_buf);
-}
-
-// -------------------------------------------------------------
-// Layout 10: SD Jukebox Media Player + Telemetry Strip
-// -------------------------------------------------------------
-static void render_layout_jukebox(const theme_palette_t* pal, layout_config_t* cfg) {
-    // Top Half: Jukebox Track Card
-    C2D_DrawRectSolid(10.0f, 10.0f, 0.2f, 380.0f, 150.0f, pal->dial_face);
+static void render_layout_safety_radar(const theme_palette_t* pal, layout_config_t* cfg) {
+    // Top Half: Camera Radar Card
+    C2D_DrawRectSolid(10.0f, 10.0f, 0.2f, 380.0f, 95.0f, pal->dial_face);
     C2D_DrawRectSolid(10.0f, 10.0f, 0.15f, 380.0f, 3.0f, pal->cluster_bezel);
 
-    // Album Art Box (Left)
-    C2D_DrawRectSolid(25.0f, 25.0f, 0.3f, 120.0f, 120.0f, pal->cluster_bezel);
-    draw_label(45.0f, 75.0f, 0.5f, 0.50f, pal->text_secondary, "[ALBUM ART]");
+    const active_camera_alert_t* alert = safety_get_active_alert();
+    if (alert->active) {
+        u32 alert_col = alert->over_speed ? pal->redline_color : pal->warn_color;
+        char a_buf[64], d_buf[64];
+        const char* type_str = (alert->type == CAMERA_SPEED) ? "SPEED CAMERA" :
+                              ((alert->type == CAMERA_RED_LIGHT) ? "RED LIGHT CAMERA" : "SPEED TRAP RADAR");
+        snprintf(a_buf, sizeof(a_buf), "ALERT: %s ahead! (Limit %d MPH)", type_str, alert->speed_limit_mph);
+        snprintf(d_buf, sizeof(d_buf), "DISTANCE: %.0f FT | %s", alert->distance_feet, alert->name);
 
-    // Track Details (Right)
-    audio_track_t* trk = &g_audio.playlist[g_audio.current_track_idx];
-    draw_label(160.0f, 30.0f, 0.5f, 0.65f, pal->text_primary, trk->title);
-    draw_label(160.0f, 58.0f, 0.5f, 0.50f, pal->needle_color, trk->artist);
-    draw_label(160.0f, 82.0f, 0.5f, 0.42f, pal->text_secondary, trk->album);
+        C2D_DrawRectSolid(15.0f, 15.0f, 0.25f, 370.0f, 85.0f, C2D_Color32(60, 15, 15, 255));
+        draw_label(25.0f, 24.0f, 0.5f, 0.58f, alert_col, a_buf);
+        draw_label(25.0f, 52.0f, 0.5f, 0.44f, pal->text_primary, d_buf);
 
-    // Duration Bar
-    float bar_w = 210.0f;
-    float frac = (trk->duration_sec > 0) ? ((float)g_audio.current_time_sec / (float)trk->duration_sec) : 0.0f;
-    if (frac > 1.0f) frac = 1.0f;
+        if (alert->over_speed) {
+            draw_label(25.0f, 75.0f, 0.5f, 0.42f, pal->redline_color, "SLOW DOWN! SPEED EXCEEDED!");
+        } else {
+            draw_label(25.0f, 75.0f, 0.5f, 0.40f, C2D_Color32(0, 230, 100, 255), "Speed within safety limit.");
+        }
+    } else {
+        draw_label(25.0f, 24.0f, 0.5f, 0.52f, pal->text_primary, "RADAR SAFETY: NO CAMERAS DETECTED");
+        draw_label(25.0f, 50.0f, 0.5f, 0.40f, pal->text_secondary, "GPS Camera database scanning active route corridor (1500ft).");
+        draw_label(25.0f, 72.0f, 0.5f, 0.38f, C2D_Color32(0, 200, 120, 255), "Status: Speed & Red Light Camera Radar ONLINE");
+    }
 
-    C2D_DrawRectSolid(160.0f, 115.0f, 0.3f, bar_w, 6.0f, pal->dial_tick_minor);
-    C2D_DrawRectSolid(160.0f, 115.0f, 0.4f, bar_w * frac, 6.0f, pal->needle_color);
+    // Bottom Half: 4-Wheel ABS Passive Tire Tread & Pressure Imbalance Monitor
+    C2D_DrawRectSolid(10.0f, 115.0f, 0.2f, 380.0f, 115.0f, pal->dial_face);
+    const tire_monitor_t* tire = safety_get_tire_state();
 
-    char time_str[32];
-    snprintf(time_str, sizeof(time_str), "%u:%02u / %u:%02u",
-             g_audio.current_time_sec / 60, g_audio.current_time_sec % 60,
-             trk->duration_sec / 60, trk->duration_sec % 60);
-    draw_label(160.0f, 126.0f, 0.5f, 0.38f, pal->text_secondary, time_str);
+    if (!tire->enabled) {
+        // Strict specification: Default is OFF
+        draw_label(25.0f, 130.0f, 0.5f, 0.50f, pal->warn_color, "TIRE TREAD & PRESSURE MONITOR: [DISABLED]");
+        draw_label(25.0f, 158.0f, 0.5f, 0.40f, pal->text_secondary, "Passive ABS wheel speed differential analysis is currently turned OFF.");
+        draw_label(25.0f, 182.0f, 0.5f, 0.42f, C2D_Color32(0, 220, 255, 255), "Tap [SAFETY TAB -> TIRE MON: ON] on bottom screen to activate.");
+    } else {
+        draw_label(20.0f, 122.0f, 0.5f, 0.42f, pal->text_primary, "ABS TIRE DIFFERENTIAL & TREAD MONITOR (50Hz CAN):");
 
-    // Bottom Half: Quick Engine Telemetry Strip
-    C2D_DrawRectSolid(10.0f, 170.0f, 0.2f, 380.0f, 60.0f, pal->dial_face);
-    float spd = telemetry_get_value(PID_VEHICLE_SPEED, cfg->units);
-    float rpm = telemetry_get_value(PID_ENGINE_RPM, cfg->units);
-    float ect = telemetry_get_value(PID_COOLANT_TEMP, cfg->units);
-    float bat = telemetry_get_value(PID_BATTERY_VOLTAGE_ELM, cfg->units);
-    vag_gear_t gear = (vag_gear_t)(int)g_telemetry.values[PID_CURRENT_GEAR];
+        // Mini top-down chassis for 4 tires
+        float tx = 190.0f;
+        float ty = 175.0f;
+        C2D_DrawRectSolid(tx - 35.0f, ty - 32.0f, 0.25f, 70.0f, 64.0f, pal->cluster_bezel);
 
-    char s1[32], s2[32], s3[32], s4[32];
-    snprintf(s1, sizeof(s1), "SPEED: %.0f %s", spd, telemetry_get_unit(PID_VEHICLE_SPEED, cfg->units));
-    snprintf(s2, sizeof(s2), "RPM: %.0f", rpm);
-    snprintf(s3, sizeof(s3), "GEAR: %s", telemetry_get_gear_string(gear));
-    snprintf(s4, sizeof(s4), "COOLANT: %.0f%s | BATT: %.1fV", ect, telemetry_get_unit(PID_COOLANT_TEMP, cfg->units), bat);
+        // 4 Tires with deviation %
+        char fl_s[16], fr_s[16], rl_s[16], rr_s[16];
+        snprintf(fl_s, sizeof(fl_s), "FL: %+.1f%%", tire->dev_fl);
+        snprintf(fr_s, sizeof(fr_s), "FR: %+.1f%%", tire->dev_fr);
+        snprintf(rl_s, sizeof(rl_s), "RL: %+.1f%%", tire->dev_rl);
+        snprintf(rr_s, sizeof(rr_s), "RR: %+.1f%%", tire->dev_rr);
 
-    draw_label(25.0f, 180.0f, 0.5f, 0.48f, pal->text_primary, s1);
-    draw_label(160.0f, 180.0f, 0.5f, 0.48f, pal->text_primary, s2);
-    draw_label(290.0f, 180.0f, 0.5f, 0.48f, pal->needle_color, s3);
-    draw_label(25.0f, 205.0f, 0.5f, 0.40f, pal->text_secondary, s4);
+        u32 col_fl = tire->alert_fl ? pal->redline_color : C2D_Color32(0, 230, 100, 255);
+        u32 col_fr = tire->alert_fr ? pal->redline_color : C2D_Color32(0, 230, 100, 255);
+        u32 col_rl = tire->alert_rl ? pal->redline_color : C2D_Color32(0, 230, 100, 255);
+        u32 col_rr = tire->alert_rr ? pal->redline_color : C2D_Color32(0, 230, 100, 255);
+
+        draw_label(25.0f, 148.0f, 0.5f, 0.42f, col_fl, fl_s);
+        draw_label(280.0f, 148.0f, 0.5f, 0.42f, col_fr, fr_s);
+        draw_label(25.0f, 192.0f, 0.5f, 0.42f, col_rl, rl_s);
+        draw_label(280.0f, 192.0f, 0.5f, 0.42f, col_rr, rr_s);
+
+        if (!tire->calibrated) {
+            draw_label(110.0f, 215.0f, 0.5f, 0.36f, pal->warn_color, "Calibrating baseline... (Drive straight)");
+        } else if (tire->severe_imbalance) {
+            draw_label(110.0f, 215.0f, 0.5f, 0.38f, pal->redline_color, "WARNING: Severe Tire Pressure / Tread Imbalance!");
+        } else {
+            draw_label(125.0f, 215.0f, 0.5f, 0.36f, C2D_Color32(0, 230, 120, 255), "All 4 Tire Rolling Radii Balanced");
+        }
+    }
 }
 
 // -------------------------------------------------------------
-// Top Screen Master Render Loop
+// Layout 12: Live Trip Fuel Cost & Animated Hypermiling Guy Mascot
+// -------------------------------------------------------------
+static void render_layout_hypermiling_coach(const theme_palette_t* pal, layout_config_t* cfg) {
+    C2D_DrawRectSolid(10.0f, 10.0f, 0.2f, 380.0f, 220.0f, pal->dial_face);
+    C2D_DrawRectSolid(10.0f, 10.0f, 0.15f, 380.0f, 3.0f, pal->cluster_bezel);
+
+    const fuel_coach_state_t* coach = fuel_coach_get_state();
+
+    if (!coach->coach_enabled) {
+        // Strict user specification: Default is OFF
+        draw_label(25.0f, 35.0f, 0.5f, 0.55f, pal->warn_color, "HYPERMILING GUY & FUEL COACH: [DISABLED]");
+        draw_label(25.0f, 75.0f, 0.5f, 0.42f, pal->text_secondary, "Live trip fuel cost and driving coach are currently turned OFF.");
+        draw_label(25.0f, 105.0f, 0.5f, 0.42f, pal->text_secondary, "Stores preference safely in SD configuration.");
+        draw_label(25.0f, 145.0f, 0.5f, 0.46f, C2D_Color32(0, 220, 255, 255), "Tap [SAFETY TAB -> HYPERMILING GUY: ON] on bottom screen to activate!");
+
+        char p_buf[64];
+        snprintf(p_buf, sizeof(p_buf), "Configured Gas Price: $%.2f/gal (%s)", coach->gas_price_per_gal, coach->price_area_str);
+        draw_label(25.0f, 190.0f, 0.5f, 0.40f, pal->text_primary, p_buf);
+        return;
+    }
+
+    // Left Column: Live Trip Financial Telemetry
+    draw_label(25.0f, 22.0f, 0.5f, 0.52f, pal->text_primary, "LIVE TRIP FUEL COST & EFFICIENCY");
+
+    char c1[48], c2[48], c3[48], c4[48], c5[48];
+    snprintf(c1, sizeof(c1), "Trip Fuel Cost:  $%.2f", coach->trip_fuel_cost);
+    snprintf(c2, sizeof(c2), "Cost Per Mile:   $%.2f / mi", coach->cost_per_mile);
+    snprintf(c3, sizeof(c3), "Gas Consumed:    %.2f gal ($%.2f/gal)", coach->trip_gallons, coach->gas_price_per_gal);
+    snprintf(c4, sizeof(c4), "Instant MPG:     %.1f MPG", coach->instant_mpg);
+    snprintf(c5, sizeof(c5), "Trip Average:    %.1f MPG (%.1f mi)", coach->avg_trip_mpg, coach->trip_distance_miles);
+
+    draw_label(25.0f, 54.0f, 0.5f, 0.50f, C2D_Color32(0, 230, 120, 255), c1);
+    draw_label(25.0f, 82.0f, 0.5f, 0.44f, pal->text_primary, c2);
+    draw_label(25.0f, 106.0f, 0.5f, 0.40f, pal->text_secondary, c3);
+    draw_label(25.0f, 130.0f, 0.5f, 0.44f, (coach->instant_mpg > 25.0f) ? C2D_Color32(0, 220, 255, 255) : pal->warn_color, c4);
+    draw_label(25.0f, 154.0f, 0.5f, 0.42f, pal->text_primary, c5);
+
+    // Dynamic Coach Tip Box
+    C2D_DrawRectSolid(20.0f, 185.0f, 0.25f, 240.0f, 35.0f, C2D_Color32(25, 32, 45, 255));
+    draw_label(28.0f, 194.0f, 0.5f, 0.38f, C2D_Color32(255, 220, 80, 255), coach->coach_tip);
+
+    // Right Column: Animated "Hypermiling Guy" Character / Mascot
+    float hx = 320.0f;
+    float hy = 95.0f + sinf(coach->coach_anim_phase) * 5.0f; // Bobbing animation
+
+    // Head
+    u32 face_col = (coach->mood == COACH_MOOD_HAPPY) ? C2D_Color32(100, 220, 100, 255) :
+                   ((coach->mood == COACH_MOOD_NEUTRAL) ? C2D_Color32(230, 210, 80, 255) : C2D_Color32(240, 80, 80, 255));
+    C2D_DrawCircleSolid(hx, hy, 0.3f, 32.0f, face_col);
+
+    // Eyes
+    C2D_DrawCircleSolid(hx - 10.0f, hy - 6.0f, 0.35f, 4.0f, C2D_Color32(20, 20, 20, 255));
+    C2D_DrawCircleSolid(hx + 10.0f, hy - 6.0f, 0.35f, 4.0f, C2D_Color32(20, 20, 20, 255));
+
+    // Mouth
+    if (coach->mood == COACH_MOOD_HAPPY) {
+        // Big smile
+        C2D_DrawCircleSolid(hx, hy + 10.0f, 0.35f, 10.0f, C2D_Color32(20, 20, 20, 255));
+        C2D_DrawCircleSolid(hx, hy + 7.0f, 0.36f, 10.0f, face_col);
+    } else if (coach->mood == COACH_MOOD_NEUTRAL) {
+        // Straight line
+        C2D_DrawRectSolid(hx - 8.0f, hy + 10.0f, 0.35f, 16.0f, 3.0f, C2D_Color32(20, 20, 20, 255));
+    } else {
+        // Frown / Shocked open mouth
+        C2D_DrawCircleSolid(hx, hy + 12.0f, 0.35f, 8.0f, C2D_Color32(20, 20, 20, 255));
+    }
+
+    // Mascot Hat (Eco Leaf Cap)
+    C2D_DrawRectSolid(hx - 24.0f, hy - 32.0f, 0.38f, 48.0f, 10.0f, C2D_Color32(30, 140, 60, 255));
+    draw_label(hx - 36.0f, hy + 40.0f, 0.5f, 0.40f, pal->text_primary, "HYPERMILING GUY");
+    char sc[32];
+    snprintf(sc, sizeof(sc), "Eco Score: %d/100", coach->eco_score);
+    draw_label(hx - 32.0f, hy + 58.0f, 0.5f, 0.38f, face_col, sc);
+}
+
+// -------------------------------------------------------------
+// Layout 13: Service & Maintenance Interval Tracker HUD
+// -------------------------------------------------------------
+static void render_layout_service_tracker(const theme_palette_t* pal, layout_config_t* cfg) {
+    C2D_DrawRectSolid(10.0f, 10.0f, 0.2f, 380.0f, 220.0f, pal->dial_face);
+    C2D_DrawRectSolid(10.0f, 10.0f, 0.15f, 380.0f, 3.0f, pal->cluster_bezel);
+
+    const maintenance_state_t* maint = maintenance_get_state();
+
+    char head_buf[64];
+    snprintf(head_buf, sizeof(head_buf), "SERVICE TRACKER - CURRENT ODOMETER: %lu MILES", (unsigned long)maint->current_odometer);
+    draw_label(20.0f, 18.0f, 0.5f, 0.46f, pal->text_primary, head_buf);
+
+    for (int i = 0; i < SERVICE_ITEM_COUNT; i++) {
+        float row_y = 44.0f + (i * 28.0f);
+        const service_item_t* item = &maint->items[i];
+
+        u32 status_col = item->overdue ? pal->redline_color :
+                        (item->warning ? pal->warn_color : C2D_Color32(0, 230, 100, 255));
+
+        // Name and spec
+        draw_label(20.0f, row_y, 0.5f, 0.38f, pal->text_primary, item->name);
+        draw_label(160.0f, row_y, 0.5f, 0.32f, pal->text_secondary, item->spec);
+
+        // Remaining miles / Status
+        char rem_buf[32];
+        if (item->overdue) {
+            snprintf(rem_buf, sizeof(rem_buf), "OVERDUE (%ld mi)", (long)item->miles_remaining);
+        } else {
+            snprintf(rem_buf, sizeof(rem_buf), "%ld mi remaining", (long)item->miles_remaining);
+        }
+        draw_label(275.0f, row_y, 0.5f, 0.38f, status_col, rem_buf);
+
+        // Underline separator
+        C2D_DrawLine(20.0f, row_y + 24.0f, pal->dial_tick_minor, 380.0f, row_y + 24.0f, pal->dial_tick_minor, 1.0f, 0.25f);
+    }
+
+    if (maint->last_reset_message[0] != '\0') {
+        draw_label(20.0f, 212.0f, 0.5f, 0.34f, C2D_Color32(0, 220, 255, 255), maint->last_reset_message);
+    }
+}
+
+// -------------------------------------------------------------
+// D.4 Modular Split-Pane Top Screen HUD Module Renderer (8 Options)
+// -------------------------------------------------------------
+static void render_split_pane_module(split_pane_module_t mod, float x, float y, float w, float h,
+                                     float dx_bg, float dx_mid, float dx_fg,
+                                     const theme_palette_t* pal, layout_config_t* cfg) {
+    float bg_x = x + dx_bg;
+    C2D_DrawRectSolid(bg_x, y, 0.12f, w, h, pal->dial_face);
+    C2D_DrawRectSolid(bg_x, y, 0.14f, w, 14.0f, pal->cluster_bezel);
+    draw_label(x + 6.0f + dx_mid, y + 2.0f, 0.5f, 0.28f, pal->text_primary,
+               layout_get_split_pane_name(mod));
+
+    float body_y = y + 16.0f;
+    float body_h = h - 18.0f;
+
+    switch (mod) {
+        case SPLIT_PANE_NAV_MAP:
+            nav_render_top_map(x + dx_bg, body_y, w, body_h, cfg->map_scale * 0.85f);
+            if (g_nav.is_navigating) {
+                nav_render_turn_banner(x + dx_mid, body_y, w, 44.0f);
+            }
+            break;
+
+        case SPLIT_PANE_TELEMETRY_DIALS: {
+            float rpm = telemetry_get_value(PID_ENGINE_RPM, cfg->units);
+            float spd = telemetry_get_value(PID_VEHICLE_SPEED, cfg->units);
+            float cx = x + (w * 0.5f);
+            draw_circular_gauge(cx, y + 66.0f, 44.0f, spd, 0, 160, 85, 120, "SPEED",
+                                telemetry_get_unit(PID_VEHICLE_SPEED, cfg->units), dx_mid, pal, cfg->gauge_scale * 0.72f);
+            draw_circular_gauge(cx, y + 164.0f, 40.0f, rpm, 0, 7000, 5800, 6400, "RPM", "x1000",
+                                dx_mid, pal, cfg->gauge_scale * 0.68f);
+            vag_gear_t gear = (vag_gear_t)(int)g_telemetry.values[PID_CURRENT_GEAR];
+            char g_str[16];
+            snprintf(g_str, sizeof(g_str), "GEAR:%s", telemetry_get_gear_string(gear));
+            draw_label(x + 8.0f + dx_fg, y + h - 18.0f, 0.6f, 0.34f, pal->needle_color, g_str);
+            break;
+        }
+
+        case SPLIT_PANE_ELEVATION_GRADE: {
+            env_render_elevation_strip(x + 4.0f, body_y + 2.0f, w - 8.0f, 76.0f, dx_bg, cfg->units);
+            char g_buf[48], r_buf[64];
+            snprintf(g_buf, sizeof(g_buf), "SLOPE: %+.1f%% -> %+.1f%%",
+                     g_env_grade.current_grade_pct, g_env_grade.upcoming_grade_pct);
+            draw_label(x + 8.0f + dx_mid, body_y + 86.0f, 0.5f, 0.31f, pal->text_primary, g_buf);
+
+            u32 rec_bg = g_env_grade.gear_advisory_active ?
+                         C2D_Color32(195, 95, 10, 245) : C2D_Color32(30, 65, 45, 240);
+            C2D_DrawRectSolid(x + 8.0f + dx_fg, body_y + 106.0f, 0.55f, w - 16.0f, 44.0f, rec_bg);
+            snprintf(r_buf, sizeof(r_buf), "SUGGESTED 09G: [%s]", g_env_grade.suggested_gear_str);
+            draw_label(x + 14.0f + dx_fg, body_y + 112.0f, 0.6f, 0.36f, C2D_Color32(255, 255, 255, 255), r_buf);
+            draw_label(x + 14.0f + dx_fg, body_y + 132.0f, 0.6f, 0.25f, C2D_Color32(255, 230, 140, 255), g_env_grade.gear_advisory_reason);
+
+            char rt_buf[48];
+            snprintf(rt_buf, sizeof(rt_buf), "ROTORS: %.0f%s | EFF %.0f%%",
+                     (cfg->units == UNITS_IMPERIAL) ? g_brake_thermal.rotor_temp_f : g_brake_thermal.rotor_temp_c,
+                     (cfg->units == UNITS_IMPERIAL) ? "F" : "C",
+                     g_brake_thermal.decel_efficiency_pct);
+            draw_label(x + 8.0f + dx_mid, body_y + 160.0f, 0.5f, 0.30f, pal->text_secondary, rt_buf);
+            break;
+        }
+
+        case SPLIT_PANE_POWERTRAIN_DIAG: {
+            char d1[48], d2[48], d3[48], d4[48], d5[48];
+            snprintf(d1, sizeof(d1), "07K ECT: %.0f%s | OIL: %.0f%s",
+                     telemetry_get_value(PID_COOLANT_TEMP, cfg->units), telemetry_get_unit(PID_COOLANT_TEMP, cfg->units),
+                     telemetry_get_value(PID_OIL_TEMP, cfg->units), telemetry_get_unit(PID_OIL_TEMP, cfg->units));
+            snprintf(d2, sizeof(d2), "09G ATF: %.0f%s | TCC: %s",
+                     telemetry_get_value(PID_ATF_TEMP, cfg->units), telemetry_get_unit(PID_ATF_TEMP, cfg->units),
+                     (g_telemetry.values[PID_TCC_LOCKUP_STATE] == 2) ? "LOCKED" : "OPEN");
+            snprintf(d3, sizeof(d3), "VAC: %.1f inHg (%s)",
+                     g_powertrain.idle_vacuum_inhg,
+                     g_powertrain.carbon_buildup_flag ? "CARBON" : "CLEAN");
+            snprintf(d4, sizeof(d4), "OCTANE: %d AKI (%.1f deg)",
+                     (int)g_powertrain.estimated_octane_rating, g_powertrain.global_knock_retard_deg);
+            if (g_battery_monitor.enabled) {
+                snprintf(d5, sizeof(d5), "BATT %.1fV CCA:%d%% RIP:%.0fmV",
+                         g_battery_monitor.current_voltage_v,
+                         g_battery_monitor.cca_health_pct,
+                         g_battery_monitor.ripple_mv);
+            } else {
+                snprintf(d5, sizeof(d5), "ECU BUS: %.1fV | FLARE: %s",
+                         telemetry_get_value(PID_ECU_VOLTAGE, cfg->units),
+                         g_powertrain.last_flare.warning_active ? "WARN" : "OK");
+            }
+            draw_label(x + 8.0f + dx_mid, body_y + 12.0f, 0.5f, 0.31f, pal->text_primary, d1);
+            draw_label(x + 8.0f + dx_mid, body_y + 42.0f, 0.5f, 0.31f, pal->needle_color, d2);
+            draw_label(x + 8.0f + dx_mid, body_y + 72.0f, 0.5f, 0.31f, pal->text_primary, d3);
+            draw_label(x + 8.0f + dx_mid, body_y + 102.0f, 0.5f, 0.31f, pal->text_secondary, d4);
+            draw_label(x + 8.0f + dx_mid, body_y + 132.0f, 0.5f, 0.31f, pal->text_secondary, d5);
+            break;
+        }
+
+        case SPLIT_PANE_SAFETY_WEATHER: {
+            char w1[48], w2[48], w3[48], w4[48];
+            snprintf(w1, sizeof(w1), "AMB: %.1fF (%.1fC)", g_env_grade.ambient_temp_f, g_env_grade.ambient_temp_c);
+            snprintf(w2, sizeof(w2), "BARO: %.1f kPa (%+.2f)", g_env_grade.baro_kpa, g_env_grade.baro_delta_kpa);
+            snprintf(w3, sizeof(w3), "%s", g_env_grade.ice_status_str);
+            const active_camera_alert_t* cam = safety_get_active_alert();
+            if (cam && cam->active) {
+                snprintf(w4, sizeof(w4), "CAM: %.0fft LIMIT %d", cam->distance_feet, cam->speed_limit_mph);
+            } else {
+                snprintf(w4, sizeof(w4), "CAM RADAR: CLEAR");
+            }
+            u32 ice_col = g_env_grade.ice_warning_active ? C2D_Color32(100, 220, 255, 255) : C2D_Color32(0, 230, 120, 255);
+            draw_label(x + 8.0f + dx_mid, body_y + 14.0f, 0.5f, 0.34f, pal->text_primary, w1);
+            draw_label(x + 8.0f + dx_mid, body_y + 44.0f, 0.5f, 0.31f, pal->text_secondary, w2);
+            draw_label(x + 8.0f + dx_fg, body_y + 78.0f, 0.6f, 0.27f, ice_col, w3);
+            draw_label(x + 8.0f + dx_fg, body_y + 114.0f, 0.6f, 0.31f, (cam && cam->active) ? pal->redline_color : pal->text_primary, w4);
+            break;
+        }
+
+        case SPLIT_PANE_JUKEBOX_MEDIA: {
+            audio_track_t* trk = audio_get_current_track();
+            draw_label(x + 8.0f + dx_mid, body_y + 16.0f, 0.5f, 0.38f, pal->text_primary, trk ? trk->title : "SD Jukebox");
+            draw_label(x + 8.0f + dx_mid, body_y + 42.0f, 0.5f, 0.32f, pal->needle_color, trk ? trk->artist : "3.5mm Car AUX");
+            char st_s[48], sy_s[48];
+            snprintf(st_s, sizeof(st_s), "STATE: %s | VOL %.0f%%",
+                     g_audio.is_playing ? "PLAYING" : "PAUSED", g_audio.volume * 100.0f);
+            snprintf(sy_s, sizeof(sy_s), "SYNTH: %s", g_synth.enabled ? synth_get_tone_name(g_synth.tone_mode) : "OFF");
+            draw_label(x + 8.0f + dx_fg, body_y + 80.0f, 0.55f, 0.30f, g_audio.is_playing ? C2D_Color32(0, 230, 120, 255) : pal->warn_color, st_s);
+            draw_label(x + 8.0f + dx_mid, body_y + 110.0f, 0.5f, 0.28f, pal->text_secondary, sy_s);
+            draw_label(x + 8.0f + dx_mid, body_y + 136.0f, 0.5f, 0.27f, C2D_Color32(0, 210, 255, 255),
+                       cfg->driver_alerts_front_left_only ? "AUDIO DUCKING: FRONT-LEFT ONLY" : "AUDIO DUCKING: STEREO");
+            break;
+        }
+
+        case SPLIT_PANE_3D_JETTA_CHASSIS: {
+            float cx = x + (w * 0.5f) + dx_mid;
+            float cy = y + 124.0f;
+            float sc = 0.65f * cfg->model_3d_scale;
+            float cw = 46.0f * sc, ch = 88.0f * sc;
+            C2D_DrawRectSolid(cx - cw, cy - ch, 0.25f, cw * 2.0f, ch * 2.0f, pal->bg_color);
+            C2D_DrawLine(cx - cw, cy - ch, pal->dial_tick_major, cx + cw, cy - ch, pal->dial_tick_major, 2.0f, 0.3f);
+            C2D_DrawLine(cx + cw, cy - ch, pal->dial_tick_major, cx + cw, cy + ch, pal->dial_tick_major, 2.0f, 0.3f);
+            C2D_DrawLine(cx + cw, cy + ch, pal->dial_tick_major, cx - cw, cy + ch, pal->dial_tick_major, 2.0f, 0.3f);
+            C2D_DrawLine(cx - cw, cy + ch, pal->dial_tick_major, cx - cw, cy - ch, pal->dial_tick_major, 2.0f, 0.3f);
+            if (g_mii.mode == MII_MODE_INSIDE_CAR) {
+                mii_copilot_render_top(cx, cy, sc);
+            }
+            char st_buf[32];
+            snprintf(st_buf, sizeof(st_buf), "STEER: %.0f deg", g_telemetry.values[PID_STEERING_ANGLE]);
+            draw_label(x + 8.0f + dx_fg, y + h - 18.0f, 0.55f, 0.29f, pal->text_primary, st_buf);
+            break;
+        }
+
+        case SPLIT_PANE_GFORCE_DYNAMICS: {
+            float gx = x + (w * 0.5f) + dx_mid;
+            float gy = y + 114.0f;
+            float gr = 58.0f;
+            C2D_DrawCircleSolid(gx, gy, 0.25f, gr, pal->bg_color);
+            C2D_DrawLine(gx - gr, gy, pal->dial_tick_minor, gx + gr, gy, pal->dial_tick_minor, 1.5f, 0.3f);
+            C2D_DrawLine(gx, gy - gr, pal->dial_tick_minor, gx, gy + gr, pal->dial_tick_minor, 1.5f, 0.3f);
+            float lat_g = g_telemetry.values[PID_G_FORCE_LAT];
+            float lon_g = g_telemetry.values[PID_G_FORCE_LON];
+            float px = gx + dx_fg + (lat_g * (gr * 0.7f));
+            float py = gy + (lon_g * (gr * 0.7f));
+            C2D_DrawCircleSolid(px, py, 0.55f, 7.0f, pal->redline_color);
+            char gf_buf[48];
+            snprintf(gf_buf, sizeof(gf_buf), "LAT %+.2fG | LON %+.2fG", lat_g, lon_g);
+            draw_label(x + 8.0f + dx_fg, y + h - 20.0f, 0.6f, 0.29f, pal->text_primary, gf_buf);
+            break;
+        }
+
+        default:
+            break;
+    }
+}
+
+// -------------------------------------------------------------
+// Top Screen Master Render Loop (Pro V2.4 - 3D Depth + Split HUD)
 // -------------------------------------------------------------
 void ui_render_top_screen(gfxScreen_t screen, gfx3dSide_t side) {
+    (void)screen;
     const theme_palette_t* pal = theme_get_palette();
     layout_config_t* cfg = layout_get_current();
 
     C2D_DrawRectSolid(0, 0, 0.0f, 400, 240, pal->bg_color);
 
     float slider = osGet3DSliderState();
-    if (!pal->draw_3d_depth) slider = 0.0f;
+    bool depth_on = (pal->draw_3d_depth && cfg->stereo_3d_depth_enabled);
+    if (!depth_on) slider = 0.0f;
+
+    // D.1 3-Tier Stereoscopic Depth Layers (-0.6 BG, 0.0 Mid Focal, +0.5 Pop-Out FG)
+    float dx_bg  = stereo_layer_offset(side, slider, STEREO_DEPTH_BG_FAR, depth_on);
+    float dx_mid = stereo_layer_offset(side, slider, STEREO_DEPTH_MID_FOCAL, depth_on);
+    float dx_fg  = stereo_layer_offset(side, slider, STEREO_DEPTH_FG_POPOUT, depth_on);
+    float parallax = dx_mid + (dx_bg * 0.5f);
 
     switch (cfg->style) {
+        case LAYOUT_DUAL_DIAL: {
+            float rpm = telemetry_get_value(PID_ENGINE_RPM, cfg->units);
+            float spd = telemetry_get_value(PID_VEHICLE_SPEED, cfg->units);
+            draw_circular_gauge(105.0f, 120.0f, 75.0f, rpm, 0, 7000, 5800, 6400, "RPM", "x1000",
+                                parallax, pal, cfg->gauge_scale);
+            draw_circular_gauge(295.0f, 120.0f, 75.0f, spd, 0, 160, 85, 120, "SPEED",
+                                telemetry_get_unit(PID_VEHICLE_SPEED, cfg->units), parallax, pal, cfg->gauge_scale);
+
+            // Center MFA Multi-Function Display (Pop-Out Foreground)
+            C2D_DrawRectSolid(180.0f + dx_fg, 70.0f, 0.45f, 40.0f, 100.0f, pal->mfa_screen_bg);
+            vag_gear_t gear = (vag_gear_t)(int)g_telemetry.values[PID_CURRENT_GEAR];
+            draw_label(192.0f + dx_fg, 85.0f, 0.55f, 0.8f, pal->needle_color, telemetry_get_gear_string(gear));
+            draw_label(184.0f + dx_fg, 125.0f, 0.55f, 0.35f, pal->mfa_screen_text, "09G");
+            break;
+        }
+
+        case LAYOUT_3D_CAR_MODEL:
+            render_layout_3d_car(parallax, pal, cfg);
+            break;
+
+        case LAYOUT_SAFETY_TIRE_RADAR:
+            render_layout_safety_radar(pal, cfg);
+            break;
+
+        case LAYOUT_HYPERMILING_COACH:
+            render_layout_hypermiling_coach(pal, cfg);
+            break;
+
+        case LAYOUT_SERVICE_TRACKER:
+            render_layout_service_tracker(pal, cfg);
+            break;
+
         case LAYOUT_NAV_MAP_FULL:
-            render_layout_nav_full(slider, side, pal, cfg);
+            nav_render_top_map(10.0f + dx_bg, 10.0f, 380.0f, 220.0f, cfg->map_scale);
+            if (g_nav.is_navigating) {
+                nav_render_turn_banner(10.0f + dx_mid, 10.0f, 380.0f, 48.0f);
+            }
+            // C.2 Elevation Profile & Suggested 09G Gear Strip along lower map edge
+            env_render_elevation_strip(10.0f, 150.0f, 380.0f, 42.0f, dx_bg, cfg->units);
             break;
+
         case LAYOUT_NAV_SPLIT_CLUSTER:
-            render_layout_nav_split(slider, side, pal, cfg);
+            // D.4 Modular Split-Pane HUD (200x240 Left | 200x240 Right, user configurable options)
+            render_split_pane_module(cfg->split_left_pane, 4.0f, 4.0f, 193.0f, 232.0f, dx_bg, dx_mid, dx_fg, pal, cfg);
+            C2D_DrawRectSolid(199.0f, 4.0f, 0.5f, 2.0f, 232.0f, pal->cluster_bezel);
+            render_split_pane_module(cfg->split_right_pane, 203.0f, 4.0f, 193.0f, 232.0f, dx_bg, dx_mid, dx_fg, pal, cfg);
             break;
-        case LAYOUT_JUKEBOX_HUD:
-            render_layout_jukebox(pal, cfg);
+
+        case LAYOUT_JUKEBOX_HUD: {
+            // Top Half: Jukebox Track Card
+            C2D_DrawRectSolid(10.0f, 10.0f, 0.2f, 380.0f, 150.0f, pal->dial_face);
+            C2D_DrawRectSolid(10.0f, 10.0f, 0.15f, 380.0f, 3.0f, pal->cluster_bezel);
+
+            audio_track_t* trk = audio_get_current_track();
+            draw_label(30.0f, 30.0f, 0.5f, 0.65f, pal->text_primary, trk ? trk->title : "SD Jukebox");
+            draw_label(30.0f, 58.0f, 0.5f, 0.50f, pal->needle_color, trk ? trk->artist : "3.5mm Car AUX Output");
+            draw_label(30.0f, 82.0f, 0.5f, 0.42f, pal->text_secondary, trk ? trk->album : "VW 07K 2.5L Sound Stage");
+
+            // Sound Synth Status Line
+            char syn_buf[64];
+            snprintf(syn_buf, sizeof(syn_buf), "Sound Synth: %s [Profile: Group B 5-Cyl] Ch: 1",
+                     g_synth.enabled ? "ACTIVE" : "OFF");
+            draw_label(30.0f, 115.0f, 0.5f, 0.40f, g_synth.enabled ? C2D_Color32(0, 230, 120, 255) : pal->text_secondary, syn_buf);
+
+            // Bottom Half: Quick Engine Strip
+            C2D_DrawRectSolid(10.0f, 170.0f, 0.2f, 380.0f, 60.0f, pal->dial_face);
+            float spd = telemetry_get_value(PID_VEHICLE_SPEED, cfg->units);
+            float rpm = telemetry_get_value(PID_ENGINE_RPM, cfg->units);
+            char s_b[64];
+            snprintf(s_b, sizeof(s_b), "SPEED: %.0f %s | RPM: %.0f | GEAR: %s",
+                     spd, telemetry_get_unit(PID_VEHICLE_SPEED, cfg->units), rpm,
+                     telemetry_get_gear_string((vag_gear_t)(int)g_telemetry.values[PID_CURRENT_GEAR]));
+            draw_label(25.0f, 185.0f, 0.5f, 0.48f, pal->text_primary, s_b);
             break;
-        case LAYOUT_DUAL_DIAL:
-            render_layout_nav_split(slider, side, pal, cfg); // Default fallback
+        }
+
+        default: {
+            // General Fallback Layout
+            float rpm = telemetry_get_value(PID_ENGINE_RPM, cfg->units);
+            float spd = telemetry_get_value(PID_VEHICLE_SPEED, cfg->units);
+            draw_circular_gauge(110.0f, 120.0f, 75.0f, rpm, 0, 7000, 5800, 6400, "RPM", "x1000",
+                                parallax, pal, cfg->gauge_scale);
+            draw_circular_gauge(290.0f, 120.0f, 75.0f, spd, 0, 160, 85, 120, "SPEED",
+                                telemetry_get_unit(PID_VEHICLE_SPEED, cfg->units), parallax, pal, cfg->gauge_scale);
             break;
-        default:
-            render_layout_nav_split(slider, side, pal, cfg);
-            break;
+        }
+    }
+
+    // ----------------------------------------------------
+    // Global Top-Screen Overlays (Pro V2.4 - Pop-Out FG Depth + FL Audio Tags)
+    // ----------------------------------------------------
+    float next_banner_y = 5.0f;
+    const char* fl_tag = cfg->driver_alerts_front_left_only ? " [FL]" : "";
+
+    // Compact Pop-Out Foreground Digital Speedo HUD on Map view
+    if (cfg->style == LAYOUT_NAV_MAP_FULL) {
+        float sp_x = 12.0f + dx_fg;
+        float sp_y = 62.0f;
+        C2D_DrawRectSolid(sp_x, sp_y, 0.85f, 76.0f, 26.0f, C2D_Color32(12, 18, 28, 225));
+        C2D_DrawRectSolid(sp_x, sp_y, 0.84f, 76.0f, 2.0f, pal->needle_color);
+        char sp_s[24];
+        snprintf(sp_s, sizeof(sp_s), "%.0f %s",
+                 telemetry_get_value(PID_VEHICLE_SPEED, cfg->units),
+                 telemetry_get_unit(PID_VEHICLE_SPEED, cfg->units));
+        draw_label(sp_x + 6.0f, sp_y + 5.0f, 0.88f, 0.44f, C2D_Color32(255, 255, 255, 255), sp_s);
+    }
+
+    // 1. Speed Camera / Red Light Warning Banner
+    const active_camera_alert_t* alert = safety_get_active_alert();
+    if (alert->active) {
+        u32 col = alert->over_speed ? pal->redline_color : pal->warn_color;
+        C2D_DrawRectSolid(50.0f + dx_fg, next_banner_y, 0.9f, 300.0f, 26.0f, col);
+        char cam_msg[64];
+        snprintf(cam_msg, sizeof(cam_msg), "CAMERA %d FT! LIMIT %d MPH%s",
+                 (int)alert->distance_feet, alert->speed_limit_mph, fl_tag);
+        draw_label(70.0f + dx_fg, next_banner_y + 5.0f, 0.95f, 0.40f, C2D_Color32(255, 255, 255, 255), cam_msg);
+        next_banner_y += 28.0f;
+    }
+
+    // 2. C.1 Barometric & Ambient Road Black Ice Warning Banner
+    if (g_env_grade.black_ice_enabled && g_env_grade.ice_warning_active && !g_env_grade.ice_alert_dismissed) {
+        u32 ice_bg = (g_env_grade.ice_risk >= ICE_RISK_WARNING) ?
+                     C2D_Color32(20, 75, 165, 245) : C2D_Color32(25, 105, 145, 235);
+        u32 ice_border = (g_env_grade.ice_risk == ICE_RISK_BRIDGE_SEVERE) ?
+                         C2D_Color32(255, 65, 50, 255) : C2D_Color32(110, 235, 255, 255);
+        C2D_DrawRectSolid(39.0f + dx_fg, next_banner_y - 1.0f, 0.91f, 322.0f, 25.0f, ice_border);
+        C2D_DrawRectSolid(40.0f + dx_fg, next_banner_y, 0.92f, 320.0f, 23.0f, ice_bg);
+        char ice_msg[80];
+        snprintf(ice_msg, sizeof(ice_msg), "[BLACK ICE]%s %s", fl_tag, g_env_grade.ice_status_str);
+        draw_label(46.0f + dx_fg, next_banner_y + 4.0f, 0.95f, 0.33f, C2D_Color32(255, 255, 255, 255), ice_msg);
+        next_banner_y += 26.0f;
+    }
+
+    // 3. C.2 Mountain Grade & Suggested 09G Gear Pill
+    if (g_env_grade.grade_advisor_enabled && g_env_grade.gear_advisory_active) {
+        C2D_DrawRectSolid(45.0f + dx_fg, next_banner_y, 0.92f, 310.0f, 22.0f, C2D_Color32(195, 100, 12, 240));
+        char gr_msg[80];
+        snprintf(gr_msg, sizeof(gr_msg), "%s%s", g_env_grade.gear_advisory_reason, fl_tag);
+        draw_label(52.0f + dx_fg, next_banner_y + 4.0f, 0.95f, 0.33f, C2D_Color32(255, 255, 255, 255), gr_msg);
+        next_banner_y += 24.0f;
+    }
+
+    // 4. Corner Entry Overspeed Warning Banner
+    if (g_nav.corner_advisory_enabled && g_nav.active_curve.active && g_nav.active_curve.overspeed_approaching) {
+        C2D_DrawRectSolid(45.0f + dx_fg, next_banner_y, 0.92f, 310.0f, 24.0f, C2D_Color32(230, 40, 20, 245));
+        char crv_msg[64];
+        snprintf(crv_msg, sizeof(crv_msg), "SLOW DOWN! APEX %.0f MPH IN %.0f FT%s",
+                 g_nav.active_curve.advised_entry_speed_mph,
+                 g_nav.active_curve.distance_to_apex_m * 3.28084f, fl_tag);
+        draw_label(52.0f + dx_fg, next_banner_y + 4.0f, 0.95f, 0.36f, C2D_Color32(255, 255, 255, 255), crv_msg);
+        next_banner_y += 26.0f;
+    }
+
+    // 5. Brake Thermal Fade Warning Banner
+    if (g_brake_thermal.enabled && g_brake_thermal.fade_alert) {
+        C2D_DrawRectSolid(40.0f + dx_fg, next_banner_y, 0.92f, 320.0f, 24.0f, C2D_Color32(230, 25, 20, 245));
+        char fade_msg[72];
+        snprintf(fade_msg, sizeof(fade_msg), "BRAKE FADE ALERT: ROTORS %.0f%s (EFF %.0f%%)%s",
+                 (cfg->units == UNITS_IMPERIAL) ? g_brake_thermal.rotor_temp_f : g_brake_thermal.rotor_temp_c,
+                 (cfg->units == UNITS_IMPERIAL) ? "F" : "C",
+                 g_brake_thermal.decel_efficiency_pct, fl_tag);
+        draw_label(46.0f + dx_fg, next_banner_y + 4.0f, 0.95f, 0.34f, C2D_Color32(255, 255, 255, 255), fade_msg);
+        next_banner_y += 26.0f;
+    }
+
+    // 6. Cold Engine / Transmission Protection Warning Banner
+    if (g_powertrain.cold_protection_enabled && g_powertrain.cold_warning_trigger) {
+        C2D_DrawRectSolid(40.0f + dx_fg, next_banner_y, 0.92f, 320.0f, 24.0f, C2D_Color32(25, 100, 220, 245));
+        char cold_msg[72];
+        float ect = telemetry_get_value(PID_COOLANT_TEMP, cfg->units);
+        float atf = telemetry_get_value(PID_ATF_TEMP, cfg->units);
+        snprintf(cold_msg, sizeof(cold_msg), "COLD FLUID ALERT: <3200 RPM (ECT %.0f/ATF %.0f)%s", ect, atf, fl_tag);
+        draw_label(46.0f + dx_fg, next_banner_y + 4.0f, 0.95f, 0.34f, C2D_Color32(255, 255, 255, 255), cold_msg);
+        next_banner_y += 26.0f;
+    }
+
+    // 6b. Starter-Crank & Alternator Ripple Battery Health Alert Banner
+    if (g_battery_monitor.enabled && g_battery_monitor.alert_active && !g_battery_monitor.alert_dismissed) {
+        C2D_DrawRectSolid(40.0f + dx_fg, next_banner_y, 0.92f, 320.0f, 24.0f, C2D_Color32(190, 45, 20, 245));
+        char batt_msg[80];
+        snprintf(batt_msg, sizeof(batt_msg), "BATT/ALT ALERT: %s%s", g_battery_monitor.status_str, fl_tag);
+        draw_label(46.0f + dx_fg, next_banner_y + 4.0f, 0.95f, 0.30f, C2D_Color32(255, 255, 255, 255), batt_msg);
+        next_banner_y += 26.0f;
+    }
+
+    // 7. 09G Transmission Shift Flare Popup
+    if (g_powertrain.shift_analyzer_enabled && g_powertrain.last_flare.warning_active) {
+        C2D_DrawRectSolid(50.0f + dx_fg, 168.0f, 0.92f, 300.0f, 22.0f, C2D_Color32(225, 130, 10, 245));
+        char flare_msg[72];
+        snprintf(flare_msg, sizeof(flare_msg), "09G FLARE: %d->%d (%lu ms lag) N%d%s",
+                 g_powertrain.last_flare.gear_from, g_powertrain.last_flare.gear_to,
+                 (unsigned long)g_powertrain.last_flare.duration_ms,
+                 g_powertrain.last_flare.solenoid_warning, fl_tag);
+        draw_label(60.0f + dx_fg, 171.0f, 0.95f, 0.34f, C2D_Color32(255, 255, 255, 255), flare_msg);
+    }
+
+    // 8. Mii Co-Pilot Outside Car (Corner Dashboard Buddy)
+    if (g_mii.mode == MII_MODE_OUTSIDE_CAR) {
+        mii_copilot_render_top(0, 0, 1.0f);
+    }
+
+    // 9. Waze-Style Floating Speed Limit Sign & Overspeed Alert Badge (Pop-Out Foreground)
+    float cur_spd_mph = telemetry_get_value(PID_VEHICLE_SPEED, UNITS_IMPERIAL);
+    float badge_x = ((g_mii.mode == MII_MODE_OUTSIDE_CAR) ? 285.0f : 344.0f) + dx_fg;
+    float badge_y = (next_banner_y > 10.0f) ? 34.0f : 8.0f;
+    speed_limit_render_badge(badge_x, badge_y, 0.95f, cur_spd_mph);
+
+    // 10. Navigation Turn Callout Speech & Closed Caption Banner (Accessibility)
+    const nav_callout_event_t* callout = nav_get_active_callout();
+    if (callout && callout->is_active) {
+        float cx = 10.0f + dx_fg;
+        float cy = 196.0f;
+        float cw = 380.0f;
+        float ch = 34.0f;
+
+        u32 c_bg = g_nav.accessibility_high_contrast ? C2D_Color32(12, 16, 26, 250) : C2D_Color32(20, 26, 40, 240);
+        u32 c_border = (callout->active_type == NAV_CALLOUT_5SEC_BRAKE_PREP ||
+                        callout->active_type == NAV_CALLOUT_CAMERA_ALERT ||
+                        callout->active_type == NAV_CALLOUT_OVERSPEED_ALERT) ?
+                       C2D_Color32(255, 60, 40, 255) :
+                       (g_nav.accessibility_high_contrast ? C2D_Color32(255, 215, 0, 255) : C2D_Color32(0, 220, 255, 255));
+
+        // Border & Background box
+        C2D_DrawRectSolid(cx - 2.0f, cy - 2.0f, 0.94f, cw + 4.0f, ch + 4.0f, c_border);
+        C2D_DrawRectSolid(cx, cy, 0.95f, cw, ch, c_bg);
+
+        // Icon badge
+        const char* type_tag = "[NAV]";
+        if (callout->active_type == NAV_CALLOUT_POST_INSTRUCTION) type_tag = "[VOICE: NEXT]";
+        else if (callout->active_type == NAV_CALLOUT_2MILE_ADVANCE) type_tag = "[VOICE: 2-MILE]";
+        else if (callout->active_type == NAV_CALLOUT_5SEC_BRAKE_PREP) type_tag = "[APPROACH: 5s]";
+        else if (callout->active_type == NAV_CALLOUT_CAMERA_ALERT) type_tag = "[CAMERA ALERT]";
+        else if (callout->active_type == NAV_CALLOUT_OVERSPEED_ALERT) type_tag = "[OVERSPEED ALERT]";
+
+        draw_label(cx + 8.0f, cy + 3.0f, 0.96f, 0.32f, c_border, type_tag);
+        draw_label(cx + 135.0f, cy + 3.0f, 0.96f, 0.30f, c_border,
+                   cfg->driver_alerts_front_left_only ? "[AUDIO: FL]" : "[AUDIO: STEREO]");
+        draw_label(cx + 8.0f, cy + 16.0f, 0.96f, 0.40f, C2D_Color32(255, 255, 255, 255), callout->text);
+    }
+
+    // 11. Night Anti-Glare Tint Veil (Adaptive LCD Brightness + Solar/Headlights)
+    uint8_t dim_a = day_night_get_glare_dim_alpha();
+    if (dim_a > 0) {
+        C2D_DrawRectSolid(0, 0, 0.99f, 400, 240, C2D_Color32(14, 4, 4, dim_a));
     }
 }
 
 // -------------------------------------------------------------
-// Bottom Screen Touch UI Tabs & Navigation Controls
+// D.2 'Gravel GUI' Oversized Tactile Bottom Screen Mode (>= 70x70px Hitboxes)
+// -------------------------------------------------------------
+static void render_gravel_gui_bottom(const theme_palette_t* pal, layout_config_t* cfg) {
+    (void)pal;
+    // Giant Top Page Bar (Y=2..38, H=36)
+    C2D_DrawRectSolid(2, 2, 0.2f, 84, 36, C2D_Color32(35, 50, 75, 255));
+    draw_label(14, 12, 0.5f, 0.42f, C2D_Color32(255, 255, 255, 255), "< PAGE");
+
+    C2D_DrawRectSolid(88, 2, 0.2f, 144, 36, C2D_Color32(190, 95, 15, 255));
+    char hdr_buf[36];
+    snprintf(hdr_buf, sizeof(hdr_buf), "GRAVEL: %s", controls_get_page_name((int)s_active_tab));
+    draw_label(94, 7, 0.5f, 0.32f, C2D_Color32(255, 255, 255, 255), hdr_buf);
+    draw_label(108, 22, 0.5f, 0.26f, C2D_Color32(255, 240, 180, 255), "[TAP TO EXIT GRAVEL]");
+
+    C2D_DrawRectSolid(234, 2, 0.2f, 84, 36, C2D_Color32(35, 50, 75, 255));
+    draw_label(246, 12, 0.5f, 0.42f, C2D_Color32(255, 255, 255, 255), "PAGE >");
+
+    // 4 Oversized Quadrants (150 x 92 px each for rough gravel driving)
+    const char* q_title[4] = { "ACTION 1", "ACTION 2", "ACTION 3", "ACTION 4" };
+    char q_sub[4][32] = { "", "", "", "" };
+    u32 q_col[4] = {
+        C2D_Color32(30, 100, 175, 255),
+        C2D_Color32(25, 130, 95, 255),
+        C2D_Color32(60, 75, 105, 255),
+        C2D_Color32(150, 70, 35, 255)
+    };
+
+    switch (s_active_tab) {
+        case TAB_GAUGES:
+            q_title[0] = "NEXT LAYOUT";
+            snprintf(q_sub[0], 32, "%s", layout_get_style_name(cfg->style));
+            q_title[1] = "UNITS MPH/KM";
+            snprintf(q_sub[1], 32, "%s", (cfg->units == UNITS_IMPERIAL) ? "IMPERIAL" : "METRIC");
+            q_title[2] = "SPLIT LEFT";
+            snprintf(q_sub[2], 32, "%s", layout_get_split_pane_name(cfg->split_left_pane));
+            q_title[3] = "SPLIT RIGHT";
+            snprintf(q_sub[3], 32, "%s", layout_get_split_pane_name(cfg->split_right_pane));
+            break;
+
+        case TAB_NAVIGATION:
+            q_title[0] = g_nav.is_navigating ? "CANCEL ROUTE" : "NAV TO HOME";
+            snprintf(q_sub[0], 32, "%s", g_nav.is_navigating ? "ACTIVE ROUTE" : "READY");
+            q_title[1] = g_audio.is_playing ? "MUSIC: PAUSE" : "MUSIC: PLAY";
+            snprintf(q_sub[1], 32, "JUKEBOX CH 0");
+            q_col[1] = g_audio.is_playing ? C2D_Color32(190, 120, 10, 255) : C2D_Color32(0, 150, 90, 255);
+            q_title[2] = "AUDIO MODE";
+            snprintf(q_sub[2], 32, "%s", nav_get_verbosity_name(nav_get_verbosity()));
+            q_title[3] = "TURN SPD ADV";
+            snprintf(q_sub[3], 32, "%s", nav_is_turn_speed_advisory_enabled() ? "ON" : "OFF");
+            break;
+
+        case TAB_JUKEBOX_SYNTH:
+            q_title[0] = g_audio.is_playing ? "PAUSE MUSIC" : "PLAY MUSIC";
+            snprintf(q_sub[0], 32, "VOL %.0f%%", g_audio.volume * 100.0f);
+            q_title[1] = "NEXT TRACK";
+            snprintf(q_sub[1], 32, ">>|");
+            q_title[2] = "PREV TRACK";
+            snprintf(q_sub[2], 32, "|<<");
+            q_title[3] = "DUCKING [FL]";
+            snprintf(q_sub[3], 32, "%s", audio_is_ducking_enabled() ? "ENABLED" : "OFF");
+            break;
+
+        case TAB_SAFETY_COACH:
+            q_title[0] = "BLACK ICE";
+            snprintf(q_sub[0], 32, "%s", env_is_black_ice_enabled() ? "ENABLED" : "OFF");
+            q_title[1] = "GRADE / GEAR";
+            snprintf(q_sub[1], 32, "REC: %s (%s)", g_env_grade.suggested_gear_str, env_is_grade_advisor_enabled() ? "ON" : "OFF");
+            q_title[2] = "CAM RADAR";
+            snprintf(q_sub[2], 32, "%s", g_safety.camera_alerts_enabled ? "ON" : "OFF");
+            q_title[3] = "DISMISS ALERT";
+            snprintf(q_sub[3], 32, "SILENCE BANNER");
+            break;
+
+        case TAB_CONTROLS: {
+            ctrl_button_id_t cb = (ctrl_button_id_t)g_controls.editor_selected_btn;
+            int cp = g_controls.editor_selected_page;
+            q_title[0] = "EDIT PAGE >";
+            snprintf(q_sub[0], 32, "%s", controls_get_page_name(cp));
+            q_title[1] = "NEXT BTN >";
+            snprintf(q_sub[1], 32, "%s", controls_get_button_name(cb));
+            q_title[2] = "NEXT ACTION >";
+            snprintf(q_sub[2], 32, "%s", controls_get_action_name(controls_get_binding(cp, cb)));
+            q_title[3] = "SAVE CFG";
+            snprintf(q_sub[3], 32, "controls.cfg");
+            break;
+        }
+
+        default:
+            q_title[0] = "NEXT THEME";
+            snprintf(q_sub[0], 32, "%s", theme_get_name(theme_get_current()));
+            q_title[1] = g_audio.is_playing ? "PAUSE MUSIC" : "PLAY MUSIC";
+            snprintf(q_sub[1], 32, "CROSS CONTROL");
+            q_title[2] = "NEXT LAYOUT";
+            snprintf(q_sub[2], 32, "%s", layout_get_style_name(cfg->style));
+            q_title[3] = "DISMISS ALERT";
+            snprintf(q_sub[3], 32, "ALL BANNERS");
+            break;
+    }
+
+    const float qx[4] = { 6.0f, 164.0f, 6.0f, 164.0f };
+    const float qy[4] = { 46.0f, 46.0f, 144.0f, 144.0f };
+    for (int i = 0; i < 4; i++) {
+        C2D_DrawRectSolid(qx[i] - 1.0f, qy[i] - 1.0f, 0.18f, 152.0f, 94.0f, C2D_Color32(255, 255, 255, 200));
+        C2D_DrawRectSolid(qx[i], qy[i], 0.20f, 150.0f, 92.0f, q_col[i]);
+        draw_label(qx[i] + 10.0f, qy[i] + 22.0f, 0.55f, 0.42f, C2D_Color32(255, 255, 255, 255), q_title[i]);
+        draw_label(qx[i] + 10.0f, qy[i] + 54.0f, 0.55f, 0.30f, C2D_Color32(220, 240, 255, 255), q_sub[i]);
+    }
+}
+
+// -------------------------------------------------------------
+// Bottom Screen Master Render Loop (Pro V2.4)
 // -------------------------------------------------------------
 void ui_render_bottom_screen(void) {
     if (qr_manager_get_state() != QR_VIEW_NONE) {
@@ -268,319 +914,1028 @@ void ui_render_bottom_screen(void) {
 
     C2D_DrawRectSolid(0, 0, 0.0f, 320, 240, C2D_Color32(18, 22, 30, 255));
 
-    // 6 Navigation Tabs across top
-    const char* tab_names[TAB_COUNT] = { "GAUGES", "NAV", "MUSIC", "SCALE", "STYLE", "SHARE" };
-    float tab_w = 320.0f / TAB_COUNT;
+    // D.2 Oversized Gravel GUI Option
+    if (cfg->gravel_gui_enabled) {
+        render_gravel_gui_bottom(pal, cfg);
+        return;
+    }
+
+    // 10 Navigation Tabs across top of bottom screen
+    const char* tab_names[TAB_COUNT] = {
+        "GAUG", "NAV", "AUD", "SAFE", "MII", "SVC", "SCL", "STY", "CTRL", "QR"
+    };
+    float tab_w = 320.0f / (float)TAB_COUNT;
 
     for (int i = 0; i < TAB_COUNT; i++) {
         float tx = i * tab_w;
-        u32 tab_bg = (i == (int)s_active_tab) ? C2D_Color32(45, 52, 68, 255) : C2D_Color32(25, 30, 40, 255);
-        C2D_DrawRectSolid(tx, 0, 0.2f, tab_w - 2.0f, 28.0f, tab_bg);
+        u32 tab_bg = (i == (int)s_active_tab) ? C2D_Color32(45, 55, 75, 255) : C2D_Color32(25, 30, 42, 255);
+        C2D_DrawRectSolid(tx, 0, 0.2f, tab_w - 1.0f, 26.0f, tab_bg);
         u32 text_col = (i == (int)s_active_tab) ? C2D_Color32(255, 255, 255, 255) : C2D_Color32(140, 150, 170, 255);
-        draw_label(tx + 4.0f, 8.0f, 0.5f, 0.32f, text_col, tab_names[i]);
+        draw_label(tx + 2.0f, 7.0f, 0.5f, 0.26f, text_col, tab_names[i]);
     }
 
     switch (s_active_tab) {
+        // TAB 0: GAUGES
         case TAB_GAUGES: {
-            C2D_DrawRectSolid(12, 36, 0.2f, 296, 26.0f, C2D_Color32(35, 42, 56, 255));
+            C2D_DrawRectSolid(10, 28, 0.2f, 300, 22.0f, C2D_Color32(35, 42, 56, 255));
             char l_str[64];
             snprintf(l_str, sizeof(l_str), "Layout: %s  [TAP TO CYCLE]", layout_get_style_name(cfg->style));
-            draw_label(20, 42, 0.5f, 0.38f, C2D_Color32(255, 255, 255, 255), l_str);
+            draw_label(16, 32, 0.5f, 0.32f, C2D_Color32(255, 255, 255, 255), l_str);
 
-            C2D_DrawRectSolid(12, 68, 0.2f, 144, 26.0f, C2D_Color32(35, 42, 56, 255));
-            draw_label(20, 74, 0.5f, 0.38f, C2D_Color32(255, 255, 255, 255),
+            C2D_DrawRectSolid(10, 52, 0.2f, 146, 22.0f, C2D_Color32(35, 42, 56, 255));
+            draw_label(16, 56, 0.5f, 0.32f, C2D_Color32(255, 255, 255, 255),
                        (cfg->units == UNITS_IMPERIAL) ? "Units: IMPERIAL" : "Units: METRIC");
 
-            C2D_DrawRectSolid(164, 68, 0.2f, 144, 26.0f, C2D_Color32(35, 42, 56, 255));
-            draw_label(172, 74, 0.5f, 0.38f, C2D_Color32(0, 230, 100, 255), "CAN+GPS Live");
+            C2D_DrawRectSolid(164, 52, 0.2f, 146, 22.0f, C2D_Color32(35, 42, 56, 255));
+            draw_label(172, 56, 0.5f, 0.32f, C2D_Color32(0, 230, 100, 255), "CAN 500k + GPS 50Hz");
 
-            // Live GPS Status Box
-            C2D_DrawRectSolid(12, 102, 0.2f, 296, 45.0f, C2D_Color32(25, 32, 45, 255));
-            int sats = (int)g_telemetry.values[PID_GPS_SATELLITES];
-            float lat = g_telemetry.values[PID_GPS_LATITUDE];
-            float lon = g_telemetry.values[PID_GPS_LONGITUDE];
-            char g_s[64], g_c[64];
-            snprintf(g_s, sizeof(g_s), "SATELLITES LOCKED: %d | FIX: %s", sats, (sats >= 4) ? "3D DGPS" : "SEARCHING");
-            snprintf(g_c, sizeof(g_c), "LAT: %.4f° | LON: %.4f°", lat, lon);
-            draw_label(20, 108, 0.5f, 0.38f, (sats >= 4) ? C2D_Color32(0, 230, 120, 255) : pal->warn_color, g_s);
-            draw_label(20, 126, 0.5f, 0.38f, pal->text_secondary, g_c);
-
-            // Jetta Engine Status
-            draw_label(14, 156, 0.5f, 0.38f, pal->text_secondary, "2013 JETTA 2.5L SE TELEMETRY:");
-            C2D_DrawRectSolid(12, 172, 0.2f, 296, 38.0f, C2D_Color32(30, 36, 48, 255));
-            char j_str[64];
-            snprintf(j_str, sizeof(j_str), "ECT: %.0f%s | ATF: %.0f%s | GEAR: %s | BAT: %.1fV",
+            // Live PIDs & Diagnostics Status Box (Y=76, H=66)
+            C2D_DrawRectSolid(10, 76, 0.2f, 300, 66.0f, C2D_Color32(25, 32, 45, 255));
+            char p1[64], p2[64], p3[64], p4[64];
+            snprintf(p1, sizeof(p1), "07K COOL: %.0f%s | OIL: %.0f%s | VAC: %.1f inHg (%s)",
                      telemetry_get_value(PID_COOLANT_TEMP, cfg->units), telemetry_get_unit(PID_COOLANT_TEMP, cfg->units),
+                     telemetry_get_value(PID_OIL_TEMP, cfg->units), telemetry_get_unit(PID_OIL_TEMP, cfg->units),
+                     g_powertrain.idle_vacuum_inhg,
+                     g_powertrain.carbon_buildup_flag ? "CARBON!" : "CLEAN");
+
+            snprintf(p2, sizeof(p2), "09G ATF: %.0f%s | TCC: %s | FLARE: %s",
                      telemetry_get_value(PID_ATF_TEMP, cfg->units), telemetry_get_unit(PID_ATF_TEMP, cfg->units),
-                     telemetry_get_gear_string((vag_gear_t)(int)g_telemetry.values[PID_CURRENT_GEAR]),
-                     telemetry_get_value(PID_BATTERY_VOLTAGE_ELM, cfg->units));
-            draw_label(20, 184, 0.5f, 0.38f, pal->text_primary, j_str);
+                     (g_telemetry.values[PID_TCC_LOCKUP_STATE] == 2) ? "LOCKED" : "OPEN",
+                     g_powertrain.last_flare.warning_active ? "WARN" : "NORMAL");
+
+            snprintf(p3, sizeof(p3), "BRAKE ROTOR: %.0f%s | EFF: %.0f%% (%s)",
+                     (cfg->units == UNITS_IMPERIAL) ? g_brake_thermal.rotor_temp_f : g_brake_thermal.rotor_temp_c,
+                     (cfg->units == UNITS_IMPERIAL) ? "F" : "C",
+                     g_brake_thermal.decel_efficiency_pct,
+                     g_brake_thermal.fade_alert ? "FADE!" : "OPTIMAL");
+
+            snprintf(p4, sizeof(p4), "OCTANE: %d AKI (KNOCK: %.1f deg) | VOLT: %.1fV",
+                     (int)g_powertrain.estimated_octane_rating,
+                     g_powertrain.global_knock_retard_deg,
+                     telemetry_get_value(PID_ECU_VOLTAGE, cfg->units));
+
+            draw_label(16, 80, 0.5f, 0.28f, pal->text_primary, p1);
+            draw_label(16, 95, 0.5f, 0.28f, pal->needle_color, p2);
+            draw_label(16, 110, 0.5f, 0.28f, g_brake_thermal.fade_alert ? pal->redline_color : C2D_Color32(0, 220, 180, 255), p3);
+            draw_label(16, 125, 0.5f, 0.28f, pal->text_secondary, p4);
+
+            // 4 Powertrain Diagnostic Toggles (Y=146 & Y=174)
+            u32 b1 = g_powertrain.shift_analyzer_enabled ? C2D_Color32(0, 140, 90, 255) : C2D_Color32(45, 50, 60, 255);
+            C2D_DrawRectSolid(10, 146, 0.2f, 146, 24.0f, b1);
+            draw_label(16, 151, 0.5f, 0.29f, C2D_Color32(255, 255, 255, 255),
+                       g_powertrain.shift_analyzer_enabled ? "09G Flare: ON" : "09G Flare: OFF");
+
+            u32 b2 = g_powertrain.carbon_check_enabled ? C2D_Color32(0, 140, 90, 255) : C2D_Color32(45, 50, 60, 255);
+            C2D_DrawRectSolid(164, 146, 0.2f, 146, 24.0f, b2);
+            draw_label(170, 151, 0.5f, 0.29f, C2D_Color32(255, 255, 255, 255),
+                       g_powertrain.carbon_check_enabled ? "07K Carbon: ON" : "07K Carbon: OFF");
+
+            u32 b3 = g_powertrain.octane_meter_enabled ? C2D_Color32(0, 140, 90, 255) : C2D_Color32(45, 50, 60, 255);
+            C2D_DrawRectSolid(10, 174, 0.2f, 146, 24.0f, b3);
+            draw_label(16, 179, 0.5f, 0.29f, C2D_Color32(255, 255, 255, 255),
+                       g_powertrain.octane_meter_enabled ? "Octane Meter: ON" : "Octane Meter: OFF");
+
+            u32 b4 = g_powertrain.cold_protection_enabled ? C2D_Color32(0, 140, 90, 255) : C2D_Color32(45, 50, 60, 255);
+            C2D_DrawRectSolid(164, 174, 0.2f, 146, 24.0f, b4);
+            draw_label(170, 179, 0.5f, 0.29f, C2D_Color32(255, 255, 255, 255),
+                       g_powertrain.cold_protection_enabled ? "Cold Protect: ON" : "Cold Protect: OFF");
+
+            // Row 5 (Y=202): Brake Thermal (Left) + Battery & Alternator Health Monitor (Right)
+            u32 b5 = g_brake_thermal.enabled ? C2D_Color32(0, 120, 150, 255) : C2D_Color32(45, 50, 60, 255);
+            C2D_DrawRectSolid(10, 202, 0.2f, 146, 24.0f, b5);
+            draw_label(16, 207, 0.5f, 0.28f, C2D_Color32(255, 255, 255, 255),
+                       g_brake_thermal.enabled ? "Brake Therm: ON" : "Brake Therm: OFF");
+
+            u32 b6 = g_battery_monitor.enabled ? C2D_Color32(0, 145, 95, 255) : C2D_Color32(45, 50, 60, 255);
+            C2D_DrawRectSolid(164, 202, 0.2f, 146, 24.0f, b6);
+            char bm_str[40];
+            if (g_battery_monitor.enabled) {
+                snprintf(bm_str, sizeof(bm_str), "Batt %.1fV (%d%%)",
+                         g_battery_monitor.current_voltage_v, g_battery_monitor.cca_health_pct);
+            } else {
+                snprintf(bm_str, sizeof(bm_str), "Batt/Alt: OFF");
+            }
+            draw_label(170, 207, 0.5f, 0.28f, C2D_Color32(255, 255, 255, 255), bm_str);
             break;
         }
 
-        // Offline Address Navigation Tab (Method 3 + Hotspot Update)
+        // TAB 1: NAVIGATION
         case TAB_NAVIGATION: {
-            draw_label(14, 34, 0.5f, 0.45f, C2D_Color32(255, 255, 255, 255), "OFFLINE ADDRESS DESTINATIONS (Tap to Navigate):");
+            draw_label(12, 32, 0.5f, 0.42f, C2D_Color32(255, 255, 255, 255), "OFFLINE SAT-NAV & ADDRESSES:");
 
-            // Saved / Offline Search Addresses
-            static nav_search_result_t s_results[4];
-            static int s_res_count = 0;
-            if (s_res_count == 0) {
-                s_res_count = nav_search_address_offline("Home", s_results, 4);
-                if (s_res_count < 4) {
-                    s_res_count = nav_search_address_offline("", s_results, 4);
-                }
-            }
+            static nav_search_result_t s_results[3];
+            static int s_count = 0;
+            if (s_count == 0) s_count = nav_search_address_offline("", s_results, 3);
 
-            for (int i = 0; i < 3; i++) {
-                float by = 54.0f + (i * 36.0f);
-                C2D_DrawRectSolid(12, by, 0.2f, 296, 32.0f, C2D_Color32(35, 45, 65, 255));
-                draw_label(22, by + 4.0f, 0.5f, 0.40f, C2D_Color32(0, 220, 255, 255), s_results[i].title);
-                draw_label(22, by + 18.0f, 0.5f, 0.32f, pal->text_secondary, s_results[i].address_full);
-            }
+            // Offline Destination Search Result (1 entry, compact)
+            C2D_DrawRectSolid(10, 48, 0.2f, 300, 22.0f, C2D_Color32(35, 45, 65, 255));
+            draw_label(18, 50.0f, 0.5f, 0.33f, C2D_Color32(0, 220, 255, 255), s_results[0].title);
+            draw_label(18, 59.0f, 0.5f, 0.26f, pal->text_secondary, s_results[0].address_full);
 
-            // Route Action Buttons
-            if (g_nav.is_navigating) {
-                C2D_DrawRectSolid(12, 168, 0.2f, 144, 30.0f, C2D_Color32(200, 40, 40, 255));
-                draw_label(30, 175, 0.5f, 0.40f, C2D_Color32(255, 255, 255, 255), "CANCEL ROUTE");
+            // Route Action Buttons (Y = 74)
+            C2D_DrawRectSolid(10, 74, 0.2f, 145, 20.0f, g_nav.is_navigating ? C2D_Color32(200, 40, 40, 255) : C2D_Color32(30, 130, 220, 255));
+            draw_label(25, 78, 0.5f, 0.30f, C2D_Color32(255, 255, 255, 255), g_nav.is_navigating ? "CANCEL ROUTE" : "NAV TO HOME");
+
+            // Hotspot OTA Update Button (Y = 74)
+            C2D_DrawRectSolid(165, 74, 0.2f, 145, 20.0f, C2D_Color32(50, 150, 75, 255));
+            draw_label(175, 78, 0.5f, 0.29f, C2D_Color32(255, 255, 255, 255), "HOTSPOT OTA MAPS");
+
+            // Waze-Style Speed Limit Override (Y = 98)
+            C2D_DrawRectSolid(10, 98, 0.2f, 300, 20.0f, C2D_Color32(35, 45, 65, 255));
+            char sl_str[64];
+            if (g_speed_limit.source_mode == SPEED_LIMIT_SOURCE_AUTO) {
+                snprintf(sl_str, sizeof(sl_str), "Speed Limit: AUTO (%d MPH) [CYCLE]", g_speed_limit.posted_limit_mph);
             } else {
-                C2D_DrawRectSolid(12, 168, 0.2f, 144, 30.0f, C2D_Color32(30, 130, 220, 255));
-                draw_label(30, 175, 0.5f, 0.40f, C2D_Color32(255, 255, 255, 255), "NAVIGATE HOME");
+                snprintf(sl_str, sizeof(sl_str), "Speed Limit: MANUAL %d MPH [CYCLE]", g_speed_limit.posted_limit_mph);
+            }
+            draw_label(18, 102, 0.5f, 0.29f, C2D_Color32(255, 255, 255, 255), sl_str);
+
+            // Row: Audio Verbosity (5 Modes) (x=10, w=146) + Turn Speed Advisory Toggle (x=164, w=146) (Y = 122)
+            u32 verb_col = (nav_get_verbosity() == NAV_VERBOSITY_ALERTS_ONLY) ?
+                           C2D_Color32(180, 80, 20, 255) :
+                           ((nav_get_verbosity() == NAV_VERBOSITY_MUTED) ?
+                            C2D_Color32(60, 65, 75, 255) : C2D_Color32(0, 130, 200, 255));
+            C2D_DrawRectSolid(10, 122, 0.2f, 146, 20.0f, verb_col);
+            char verb_str[64];
+            snprintf(verb_str, sizeof(verb_str), "Audio: %s", nav_get_verbosity_name(nav_get_verbosity()));
+            draw_label(16, 126, 0.5f, 0.27f, C2D_Color32(255, 255, 255, 255), verb_str);
+
+            u32 tsa_col = nav_is_turn_speed_advisory_enabled() ?
+                          C2D_Color32(0, 140, 95, 255) : C2D_Color32(45, 50, 65, 255);
+            C2D_DrawRectSolid(164, 122, 0.2f, 146, 20.0f, tsa_col);
+            char tsa_str[64];
+            snprintf(tsa_str, sizeof(tsa_str), "Turn Spd Adv: %s", nav_is_turn_speed_advisory_enabled() ? "ON" : "OFF");
+            draw_label(170, 126, 0.5f, 0.27f, C2D_Color32(255, 255, 255, 255), tsa_str);
+
+            // Row: Corner Entry Speed Advisory (x=10, w=146) + Voice Prompts (x=164, w=146) (Y = 146)
+            u32 crv_col = g_nav.corner_advisory_enabled ? C2D_Color32(0, 140, 95, 255) : C2D_Color32(45, 50, 65, 255);
+            C2D_DrawRectSolid(10, 146, 0.2f, 146, 20.0f, crv_col);
+            draw_label(16, 150, 0.5f, 0.28f, C2D_Color32(255, 255, 255, 255),
+                       g_nav.corner_advisory_enabled ? "Corner Adv: ON" : "Corner Adv: OFF");
+
+            u32 vc_col = g_nav.voice_prompts_enabled ? C2D_Color32(0, 130, 200, 255) : C2D_Color32(45, 50, 65, 255);
+            C2D_DrawRectSolid(164, 146, 0.2f, 146, 20.0f, vc_col);
+            draw_label(170, 150, 0.5f, 0.28f, C2D_Color32(255, 255, 255, 255),
+                       g_nav.voice_prompts_enabled ? "Voice Prompts: ON" : "Voice Prompts: OFF");
+
+            // Row: High-Contrast Accessibility Mode Toggle (Y = 170)
+            u32 acc_col = g_nav.accessibility_high_contrast ? C2D_Color32(180, 140, 0, 255) : C2D_Color32(45, 50, 65, 255);
+            C2D_DrawRectSolid(10, 170, 0.2f, 300, 20.0f, acc_col);
+            char acc_str[64];
+            snprintf(acc_str, sizeof(acc_str), "Accessibility High Contrast: %s [TAP TO TOGGLE]",
+                     g_nav.accessibility_high_contrast ? "ENABLED" : "STANDARD");
+            draw_label(18, 174, 0.5f, 0.28f, C2D_Color32(255, 255, 255, 255), acc_str);
+
+            // Row: 3D Map Camera | Speed Auto-Zoom | Dead-Reckoning (Y = 194, H = 20)
+            u32 c3d = nav_is_perspective_3d_map_enabled() ? C2D_Color32(0, 130, 210, 255) : C2D_Color32(45, 50, 65, 255);
+            C2D_DrawRectSolid(10, 194, 0.2f, 96, 20.0f, c3d);
+            draw_label(14, 198, 0.5f, 0.26f, C2D_Color32(255, 255, 255, 255),
+                       nav_is_perspective_3d_map_enabled() ? "3D Cam: ON" : "3D Cam: 2D");
+
+            u32 caz = nav_is_speed_auto_zoom_enabled() ? C2D_Color32(0, 140, 95, 255) : C2D_Color32(45, 50, 65, 255);
+            C2D_DrawRectSolid(112, 194, 0.2f, 96, 20.0f, caz);
+            draw_label(116, 198, 0.5f, 0.26f, C2D_Color32(255, 255, 255, 255),
+                       nav_is_speed_auto_zoom_enabled() ? "AutoZoom:ON" : "AutoZoom:OFF");
+
+            u32 cdr = dead_reckoning_is_enabled() ?
+                      (g_dead_reckoning.dr_active ? C2D_Color32(215, 130, 15, 255) : C2D_Color32(0, 135, 135, 255)) :
+                      C2D_Color32(45, 50, 65, 255);
+            C2D_DrawRectSolid(214, 194, 0.2f, 96, 20.0f, cdr);
+            draw_label(218, 198, 0.5f, 0.26f, C2D_Color32(255, 255, 255, 255),
+                       dead_reckoning_is_enabled() ? (g_dead_reckoning.dr_active ? "DR: ACTIVE" : "DeadReck:ON") : "DeadReck:OFF");
+
+            char road_str[72];
+            snprintf(road_str, sizeof(road_str), "Road: %s | %s", g_speed_limit.road_name,
+                     dead_reckoning_is_enabled() ? g_dead_reckoning.status_str : g_nav.ota_status);
+            draw_label(12, 217, 0.5f, 0.25f, pal->text_secondary, road_str);
+            break;
+        }
+
+        // TAB 2: AUDIO & SOUND SYNTHESIZER
+        case TAB_JUKEBOX_SYNTH: {
+            draw_label(10, 28, 0.5f, 0.38f, C2D_Color32(255, 255, 255, 255), "SD JUKEBOX (CH 0):");
+            audio_track_t* trk = audio_get_current_track();
+            char trk_str[64];
+            snprintf(trk_str, sizeof(trk_str), "%s - %s", trk ? trk->title : "No Track", trk ? trk->artist : "");
+            draw_label(10, 42, 0.5f, 0.34f, pal->needle_color, trk_str);
+
+            // Jukebox Controls: Prev, Play/Pause, Next + Smart Audio Ducking Toggle
+            C2D_DrawRectSolid(10, 56, 0.2f, 54, 24.0f, C2D_Color32(40, 50, 70, 255));
+            draw_label(22, 60, 0.5f, 0.36f, C2D_Color32(255, 255, 255, 255), "|<<");
+
+            u32 pcol = g_audio.is_playing ? C2D_Color32(220, 140, 0, 255) : C2D_Color32(0, 180, 100, 255);
+            C2D_DrawRectSolid(70, 56, 0.2f, 74, 24.0f, pcol);
+            draw_label(84, 60, 0.5f, 0.36f, C2D_Color32(255, 255, 255, 255), g_audio.is_playing ? "PAUSE" : "PLAY");
+
+            C2D_DrawRectSolid(150, 56, 0.2f, 54, 24.0f, C2D_Color32(40, 50, 70, 255));
+            draw_label(164, 60, 0.5f, 0.36f, C2D_Color32(255, 255, 255, 255), ">>|");
+
+            // Smart Audio Ducking Toggle Button (Attenuates music on navigation / safety alerts)
+            u32 d_col = audio_is_ducking_enabled() ? C2D_Color32(0, 150, 110, 255) : C2D_Color32(50, 55, 70, 255);
+            C2D_DrawRectSolid(212, 56, 0.2f, 98, 24.0f, d_col);
+            draw_label(218, 61, 0.5f, 0.28f, C2D_Color32(255, 255, 255, 255),
+                       audio_is_ducking_enabled() ? "Ducking: ON" : "Ducking: OFF");
+
+            // Sound Synthesizer Mixer Controls (CH 1)
+            draw_label(10, 84, 0.5f, 0.38f, C2D_Color32(0, 220, 255, 255), "SOUND SYNTHESIZER MIXER (CH 1):");
+
+            // Master Synth Toggle
+            u32 m_col = g_synth.enabled ? C2D_Color32(0, 180, 100, 255) : C2D_Color32(60, 65, 80, 255);
+            C2D_DrawRectSolid(10, 98, 0.2f, 96, 24.0f, m_col);
+            draw_label(16, 102, 0.5f, 0.32f, C2D_Color32(255, 255, 255, 255), g_synth.enabled ? "SYNTH: ON" : "SYNTH: OFF");
+
+            // Tone Profile Cycle Button
+            C2D_DrawRectSolid(114, 98, 0.2f, 196, 24.0f, C2D_Color32(40, 50, 70, 255));
+            char t_str[48];
+            snprintf(t_str, sizeof(t_str), "Tone: %s", synth_get_tone_name(g_synth.tone_mode));
+            draw_label(120, 102, 0.5f, 0.32f, C2D_Color32(255, 255, 255, 255), t_str);
+
+            // 6 Layer Toggles Grid (3 rows x 2 columns)
+            const struct { bool active; const char* label; } s_synth_btns[6] = {
+                { g_synth.layer_turbo_bov,         "Turbo + BOV" },
+                { g_synth.layer_overrun_pops,      "Overrun Pops" },
+                { g_synth.layer_upshift_fart,      "09G Shift Braap" },
+                { g_synth.layer_wastegate_flutter, "Wastegate Flutter" },
+                { g_synth.layer_dogbox_gear_whine, "Dogbox Whine" },
+                { g_synth.layer_tire_scrub_squeal, "Tire Squeal" }
+            };
+
+            for (int i = 0; i < 6; i++) {
+                int col_idx = i % 2;
+                int row_idx = i / 2;
+                float bx = 10.0f + (col_idx * 155.0f);
+                float by = 126.0f + (row_idx * 26.0f);
+
+                u32 bcol = s_synth_btns[i].active ? C2D_Color32(0, 140, 100, 255) : C2D_Color32(45, 50, 60, 255);
+                C2D_DrawRectSolid(bx, by, 0.2f, 145.0f, 22.0f, bcol);
+                draw_label(bx + 6.0f, by + 4.0f, 0.5f, 0.30f, C2D_Color32(255, 255, 255, 255), s_synth_btns[i].label);
             }
 
-            // User Requested Feature: Hotspot OTA Update Button
-            C2D_DrawRectSolid(164, 168, 0.2f, 144, 30.0f, C2D_Color32(60, 160, 80, 255));
-            draw_label(172, 175, 0.5f, 0.36f, C2D_Color32(255, 255, 255, 255), "HOTSPOT OTA UPDATE");
+            // Synth Volume
+            draw_label(10, 212, 0.5f, 0.34f, pal->text_secondary, "Synth Volume:");
+            C2D_DrawRectSolid(100, 208, 0.2f, 40, 22.0f, C2D_Color32(50, 60, 80, 255));
+            draw_label(115, 212, 0.5f, 0.38f, C2D_Color32(255, 255, 255, 255), "-");
+
+            char sv_buf[16];
+            snprintf(sv_buf, sizeof(sv_buf), "%.0f%%", g_synth.master_volume * 100.0f);
+            draw_label(155, 212, 0.5f, 0.36f, C2D_Color32(0, 220, 255, 255), sv_buf);
+
+            C2D_DrawRectSolid(205, 208, 0.2f, 40, 22.0f, C2D_Color32(50, 60, 80, 255));
+            draw_label(220, 212, 0.5f, 0.38f, C2D_Color32(255, 255, 255, 255), "+");
+            break;
+        }
+
+        // TAB 3: SAFETY & HYPERMILING COACH
+        case TAB_SAFETY_COACH: {
+            draw_label(10, 30, 0.5f, 0.42f, C2D_Color32(255, 255, 255, 255), "SAFETY RADAR & FUEL COACH SETTINGS:");
+
+            // 1. Camera Radar Toggle
+            u32 cam_c = g_safety.camera_alerts_enabled ? C2D_Color32(0, 180, 100, 255) : C2D_Color32(60, 65, 80, 255);
+            C2D_DrawRectSolid(10, 48, 0.2f, 145, 28.0f, cam_c);
+            draw_label(18, 54, 0.5f, 0.34f, C2D_Color32(255, 255, 255, 255),
+                       g_safety.camera_alerts_enabled ? "Speed Cameras: ON" : "Speed Cameras: OFF");
+
+            // 2. Tire Imbalance Monitor Toggle (Strict default OFF per user)
+            u32 tire_c = g_safety.tire_monitor.enabled ? C2D_Color32(0, 180, 100, 255) : C2D_Color32(60, 65, 80, 255);
+            C2D_DrawRectSolid(165, 48, 0.2f, 145, 28.0f, tire_c);
+            draw_label(172, 54, 0.5f, 0.34f, C2D_Color32(255, 255, 255, 255),
+                       g_safety.tire_monitor.enabled ? "Tire Monitor: ON" : "Tire Monitor: OFF");
+
+            // Black Ice Warning Toggle (left of Calibrate Tire Baseline)
+            u32 ice_c = env_is_black_ice_enabled() ? C2D_Color32(20, 120, 190, 255) : C2D_Color32(60, 65, 80, 255);
+            C2D_DrawRectSolid(10, 80, 0.2f, 145, 24.0f, ice_c);
+            draw_label(18, 85, 0.5f, 0.30f, C2D_Color32(255, 255, 255, 255),
+                       env_is_black_ice_enabled() ? "Black Ice: ON" : "Black Ice: OFF");
+
+            // Tire Calibrate Baseline Button
+            C2D_DrawRectSolid(165, 80, 0.2f, 145, 24.0f, C2D_Color32(40, 50, 70, 255));
+            draw_label(172, 85, 0.5f, 0.30f, C2D_Color32(200, 220, 255, 255), "Calibrate Tire Baseline");
+
+            // 3. Hypermiling Guy Coach Toggle (Strict default OFF per user)
+            u32 guy_c = g_fuel_coach.coach_enabled ? C2D_Color32(0, 180, 100, 255) : C2D_Color32(60, 65, 80, 255);
+            C2D_DrawRectSolid(10, 110, 0.2f, 145, 28.0f, guy_c);
+            draw_label(18, 116, 0.5f, 0.34f, C2D_Color32(255, 255, 255, 255),
+                       g_fuel_coach.coach_enabled ? "Hypermiling Guy: ON" : "Hypermiling Guy: OFF");
+
+            // Reset Trip Cost Button
+            C2D_DrawRectSolid(165, 110, 0.2f, 145, 28.0f, C2D_Color32(50, 60, 80, 255));
+            draw_label(182, 116, 0.5f, 0.34f, C2D_Color32(255, 255, 255, 255), "Reset Trip Fuel $");
+
+            // Gas Price Configuration + Grade/Gear Advisor Toggle
+            draw_label(10, 148, 0.5f, 0.38f, pal->text_primary, "Gas Price & Grade Gear Advisor:");
+
+            C2D_DrawRectSolid(10, 166, 0.2f, 40, 26.0f, C2D_Color32(50, 60, 80, 255));
+            draw_label(25, 171, 0.5f, 0.45f, C2D_Color32(255, 255, 255, 255), "-");
+
+            char price_str[32];
+            snprintf(price_str, sizeof(price_str), "$%.2f / gal", g_fuel_coach.gas_price_per_gal);
+            draw_label(58, 172, 0.5f, 0.38f, C2D_Color32(0, 230, 120, 255), price_str);
+
+            C2D_DrawRectSolid(165, 166, 0.2f, 40, 26.0f, C2D_Color32(50, 60, 80, 255));
+            draw_label(180, 171, 0.5f, 0.45f, C2D_Color32(255, 255, 255, 255), "+");
+
+            u32 grd_c = env_is_grade_advisor_enabled() ? C2D_Color32(0, 145, 105, 255) : C2D_Color32(60, 65, 80, 255);
+            C2D_DrawRectSolid(212, 166, 0.2f, 98, 26.0f, grd_c);
+            draw_label(218, 173, 0.5f, 0.29f, C2D_Color32(255, 255, 255, 255),
+                       env_is_grade_advisor_enabled() ? "Grade: ON" : "Grade: OFF");
+
+            // Wi-Fi Hotspot OTA Gas Price Updater Button
+            C2D_DrawRectSolid(10, 200, 0.2f, 300, 28.0f, C2D_Color32(30, 120, 180, 255));
+            draw_label(20, 206, 0.5f, 0.35f, C2D_Color32(255, 255, 255, 255), "UPDATE GAS PRICE OVER WI-FI HOTSPOT");
+            break;
+        }
+
+        // TAB 4: MII CO-PILOT
+        case TAB_MII_COPILOT: {
+            draw_label(10, 30, 0.5f, 0.42f, C2D_Color32(255, 255, 255, 255), "3D MII CO-PILOT CONFIGURATION:");
+
+            // Placement Mode Selector
+            const char* mode_names[] = { "INSIDE 3D CAR", "OUTSIDE DASH BUDDY", "OFF" };
+            u32 mode_bg = (g_mii.mode == MII_MODE_OFF) ? C2D_Color32(80, 40, 40, 255) : C2D_Color32(30, 120, 200, 255);
+            C2D_DrawRectSolid(10, 48, 0.2f, 195, 26.0f, mode_bg);
+            char m_str[48];
+            snprintf(m_str, sizeof(m_str), "Placement: %s", mode_names[(int)g_mii.mode % 3]);
+            draw_label(18, 54, 0.5f, 0.34f, C2D_Color32(255, 255, 255, 255), m_str);
+
+            // Mii Preview avatar rendering
+            mii_copilot_render_bottom_preview(260.0f, 65.0f, 0.85f);
+
+            // 8 Behavior Selectable Toggles Grid
+            draw_label(10, 80, 0.5f, 0.34f, pal->text_secondary, "Select Active Behaviors (Tap to toggle):");
+
+            const struct { mii_behavior_flags_t flag; const char* name; } s_behaviors[8] = {
+                { MII_BEHAVIOR_GFORCE_LEAN,   "1. G-Force Lean" },
+                { MII_BEHAVIOR_NAV_POINTER,   "2. Nav Pointer" },
+                { MII_BEHAVIOR_REDLINE_PANIC, "3. Redline Panic" },
+                { MII_BEHAVIOR_JUKEBOX_DANCE, "4. Jukebox Dance" },
+                { MII_BEHAVIOR_ECO_CHEER,     "5. Eco Cheer" },
+                { MII_BEHAVIOR_SLEEPY_NIGHT,  "6. Sleepy Night" },
+                { MII_BEHAVIOR_DOOR_BELT_NAG, "7. Door/Belt Nag" },
+                { MII_BEHAVIOR_GREETING_WAVE, "8. Startup Wave" }
+            };
+
+            for (int i = 0; i < 8; i++) {
+                int col_idx = i % 2;
+                int row_idx = i / 2;
+                float bx = 10.0f + (col_idx * 152.0f);
+                float by = 98.0f + (row_idx * 30.0f);
+
+                bool active = mii_copilot_has_behavior(s_behaviors[i].flag);
+                u32 b_col = active ? C2D_Color32(0, 140, 90, 255) : C2D_Color32(40, 45, 55, 255);
+                C2D_DrawRectSolid(bx, by, 0.2f, 146.0f, 26.0f, b_col);
+                draw_label(bx + 8.0f, by + 6.0f, 0.5f, 0.30f, active ? C2D_Color32(255, 255, 255, 255) : pal->text_secondary, s_behaviors[i].name);
+            }
+            break;
+        }
+
+        // TAB 5: SERVICE & MAINTENANCE
+        case TAB_SERVICE: {
+            draw_label(10, 30, 0.5f, 0.42f, C2D_Color32(255, 255, 255, 255), "LOG & RESET SERVICE INTERVALS:");
+
+            const maintenance_state_t* maint = maintenance_get_state();
+
+            for (int i = 0; i < 5; i++) {
+                float row_y = 48.0f + (i * 32.0f);
+                const service_item_t* it = &maint->items[i];
+
+                C2D_DrawRectSolid(10, row_y, 0.2f, 210, 28.0f, C2D_Color32(30, 36, 50, 255));
+                draw_label(16, row_y + 4.0f, 0.5f, 0.34f, pal->text_primary, it->name);
+
+                char r_s[32];
+                snprintf(r_s, sizeof(r_s), "%ld mi left", (long)it->miles_remaining);
+                draw_label(140, row_y + 4.0f, 0.5f, 0.32f, it->overdue ? pal->redline_color : C2D_Color32(0, 220, 100, 255), r_s);
+
+                // Reset Button
+                C2D_DrawRectSolid(225, row_y, 0.2f, 85, 28.0f, C2D_Color32(50, 100, 160, 255));
+                draw_label(235, row_y + 7.0f, 0.5f, 0.32f, C2D_Color32(255, 255, 255, 255), "RESET");
+            }
+
+            draw_label(10, 214, 0.5f, 0.32f, pal->text_secondary, "All service resets are logged to SD: service_history.log");
+            break;
+        }
+
+        // TAB 6: SCALE
+        case TAB_SCALE: {
+            draw_label(10, 30, 0.5f, 0.42f, C2D_Color32(255, 255, 255, 255), "GRAPHIC SIZING & SCALING:");
+
+            const char* scale_names[5] = { "Dials", "Tiles", "Fonts", "3D Model", "Shift Bar" };
+            float scale_vals[5] = { cfg->gauge_scale, cfg->tile_scale, cfg->text_scale, cfg->model_3d_scale, cfg->shift_bar_scale };
+
+            for (int i = 0; i < 5; i++) {
+                float sy = 50.0f + (i * 32.0f);
+                draw_label(12, sy + 6.0f, 0.5f, 0.36f, pal->text_primary, scale_names[i]);
+
+                // [-]
+                C2D_DrawRectSolid(120, sy, 0.2f, 40, 26.0f, C2D_Color32(45, 55, 75, 255));
+                draw_label(135, sy + 5.0f, 0.5f, 0.42f, C2D_Color32(255, 255, 255, 255), "-");
+
+                char v_str[16];
+                snprintf(v_str, sizeof(v_str), "%.2fx", scale_vals[i]);
+                draw_label(175, sy + 6.0f, 0.5f, 0.38f, C2D_Color32(0, 220, 255, 255), v_str);
+
+                // [+]
+                C2D_DrawRectSolid(240, sy, 0.2f, 40, 26.0f, C2D_Color32(45, 55, 75, 255));
+                draw_label(255, sy + 5.0f, 0.5f, 0.42f, C2D_Color32(255, 255, 255, 255), "+");
+            }
+
+            // D.4 Modular Split-Pane Options Selector (Y=210, H=24)
+            C2D_DrawRectSolid(10, 210, 0.2f, 145, 24.0f, C2D_Color32(30, 95, 155, 255));
+            char sp_l[36];
+            snprintf(sp_l, sizeof(sp_l), "L-Pane: %s", layout_get_split_pane_name(cfg->split_left_pane));
+            draw_label(15, 216, 0.5f, 0.27f, C2D_Color32(255, 255, 255, 255), sp_l);
+
+            C2D_DrawRectSolid(165, 210, 0.2f, 145, 24.0f, C2D_Color32(30, 95, 155, 255));
+            char sp_r[36];
+            snprintf(sp_r, sizeof(sp_r), "R-Pane: %s", layout_get_split_pane_name(cfg->split_right_pane));
+            draw_label(170, 216, 0.5f, 0.27f, C2D_Color32(255, 255, 255, 255), sp_r);
+            break;
+        }
+
+        // TAB 7: STYLES & THEMES + DISPLAY / AUDIO OPTIONS
+        case TAB_STYLES: {
+            draw_label(10, 28, 0.5f, 0.36f, C2D_Color32(255, 255, 255, 255), "SELECT DASHBOARD THEME & OPTIONS:");
+
+            for (int i = 0; i < THEME_COUNT; i++) {
+                int col_idx = i % 2;
+                int row_idx = i / 2;
+                float tx = 10.0f + (col_idx * 155.0f);
+                float ty = 40.0f + (row_idx * 25.0f);
+
+                bool sel = (i == (int)theme_get_current());
+                u32 t_col = sel ? C2D_Color32(0, 140, 220, 255) : C2D_Color32(35, 42, 56, 255);
+                C2D_DrawRectSolid(tx, ty, 0.2f, 145.0f, 22.0f, t_col);
+                draw_label(tx + 6.0f, ty + 4.0f, 0.5f, 0.27f, C2D_Color32(255, 255, 255, 255), theme_get_name((dashboard_theme_id_t)i));
+            }
+
+            // Row A (Y=168, H=24): Auto Day/Night | Selectable Day Theme | Selectable Night Theme
+            u32 adn_c = day_night_is_enabled() ? C2D_Color32(205, 135, 10, 255) : C2D_Color32(45, 50, 62, 255);
+            C2D_DrawRectSolid(10, 168, 0.2f, 96, 24.0f, adn_c);
+            draw_label(14, 174, 0.5f, 0.26f, C2D_Color32(255, 255, 255, 255),
+                       day_night_is_enabled() ? (g_day_night.is_night_mode ? "Auto D/N: NGT" : "Auto D/N: DAY") : "Auto D/N: OFF");
+
+            C2D_DrawRectSolid(112, 168, 0.2f, 96, 24.0f, C2D_Color32(35, 95, 165, 255));
+            char day_s[24];
+            snprintf(day_s, sizeof(day_s), "Day:%.10s", theme_get_name(day_night_get_day_theme()));
+            draw_label(116, 174, 0.5f, 0.25f, C2D_Color32(255, 255, 255, 255), day_s);
+
+            C2D_DrawRectSolid(214, 168, 0.2f, 96, 24.0f, C2D_Color32(130, 35, 55, 255));
+            char ngt_s[24];
+            snprintf(ngt_s, sizeof(ngt_s), "Ngt:%.10s", theme_get_name(day_night_get_night_theme()));
+            draw_label(218, 174, 0.5f, 0.25f, C2D_Color32(255, 255, 255, 255), ngt_s);
+
+            // Row B (Y=196, H=24): Gravel GUI | 3D Depth | FL Alerts
+            u32 gg_c = cfg->gravel_gui_enabled ? C2D_Color32(195, 100, 15, 255) : C2D_Color32(45, 50, 62, 255);
+            C2D_DrawRectSolid(10, 196, 0.2f, 96, 24.0f, gg_c);
+            draw_label(15, 202, 0.5f, 0.26f, C2D_Color32(255, 255, 255, 255),
+                       cfg->gravel_gui_enabled ? "Gravel GUI: ON" : "Gravel GUI: OFF");
+
+            u32 dp_c = cfg->stereo_3d_depth_enabled ? C2D_Color32(0, 140, 105, 255) : C2D_Color32(45, 50, 62, 255);
+            C2D_DrawRectSolid(112, 196, 0.2f, 96, 24.0f, dp_c);
+            draw_label(118, 202, 0.5f, 0.26f, C2D_Color32(255, 255, 255, 255),
+                       cfg->stereo_3d_depth_enabled ? "3D Depth: ON" : "3D Depth: OFF");
+
+            u32 fl_c = cfg->driver_alerts_front_left_only ? C2D_Color32(0, 125, 175, 255) : C2D_Color32(45, 50, 62, 255);
+            C2D_DrawRectSolid(214, 196, 0.2f, 96, 24.0f, fl_c);
+            draw_label(220, 202, 0.5f, 0.26f, C2D_Color32(255, 255, 255, 255),
+                       cfg->driver_alerts_front_left_only ? "FL Alerts: ON" : "FL Alerts: OFF");
+            break;
+        }
+
+        // TAB 8: PER-PAGE PHYSICAL CONTROLS EDITOR (D.3)
+        case TAB_CONTROLS: {
+            int p = g_controls.editor_selected_page;
+            ctrl_button_id_t btn = (ctrl_button_id_t)g_controls.editor_selected_btn;
+            ctrl_action_id_t act = controls_get_binding(p, btn);
+
+            // Row 1 (Y=30, H=22): Target Page Selector
+            C2D_DrawRectSolid(10, 30, 0.2f, 36, 22.0f, C2D_Color32(45, 55, 75, 255));
+            draw_label(22, 34, 0.5f, 0.34f, C2D_Color32(255, 255, 255, 255), "<");
+            C2D_DrawRectSolid(50, 30, 0.2f, 220, 22.0f, C2D_Color32(30, 40, 58, 255));
+            char pg_s[48];
+            snprintf(pg_s, sizeof(pg_s), "Page: %s (%d/%d)", controls_get_page_name(p), p + 1, CTRL_MAX_PAGES);
+            draw_label(58, 35, 0.5f, 0.30f, C2D_Color32(0, 220, 255, 255), pg_s);
+            C2D_DrawRectSolid(274, 30, 0.2f, 36, 22.0f, C2D_Color32(45, 55, 75, 255));
+            draw_label(286, 34, 0.5f, 0.34f, C2D_Color32(255, 255, 255, 255), ">");
+
+            // Row 2 (Y=56, H=22): Physical Button Selector + Key Capture
+            C2D_DrawRectSolid(10, 56, 0.2f, 36, 22.0f, C2D_Color32(45, 55, 75, 255));
+            draw_label(22, 60, 0.5f, 0.34f, C2D_Color32(255, 255, 255, 255), "<");
+            C2D_DrawRectSolid(50, 56, 0.2f, 146, 22.0f, C2D_Color32(30, 40, 58, 255));
+            char btn_s[48];
+            snprintf(btn_s, sizeof(btn_s), "Btn: %s", controls_get_button_name(btn));
+            draw_label(56, 61, 0.5f, 0.29f, C2D_Color32(255, 255, 255, 255), btn_s);
+            C2D_DrawRectSolid(200, 56, 0.2f, 36, 22.0f, C2D_Color32(45, 55, 75, 255));
+            draw_label(212, 60, 0.5f, 0.34f, C2D_Color32(255, 255, 255, 255), ">");
+
+            u32 cap_col = g_controls.capture_button_mode ? C2D_Color32(215, 130, 10, 255) : C2D_Color32(55, 95, 150, 255);
+            C2D_DrawRectSolid(242, 56, 0.2f, 68, 22.0f, cap_col);
+            draw_label(248, 61, 0.5f, 0.26f, C2D_Color32(255, 255, 255, 255),
+                       g_controls.capture_button_mode ? "PRESS KEY" : "CAPTURE");
+
+            // Row 3 (Y=82, H=26): Assigned Cross-Subsystem Action Selector
+            C2D_DrawRectSolid(10, 82, 0.2f, 36, 26.0f, C2D_Color32(45, 55, 75, 255));
+            draw_label(22, 88, 0.5f, 0.36f, C2D_Color32(255, 255, 255, 255), "<");
+            C2D_DrawRectSolid(50, 82, 0.2f, 220, 26.0f, C2D_Color32(22, 72, 110, 255));
+            draw_label(56, 89, 0.5f, 0.29f, C2D_Color32(255, 235, 110, 255), controls_get_action_name(act));
+            C2D_DrawRectSolid(274, 82, 0.2f, 36, 26.0f, C2D_Color32(45, 55, 75, 255));
+            draw_label(286, 88, 0.5f, 0.36f, C2D_Color32(255, 255, 255, 255), ">");
+
+            // Row 4 (Y=112, H=20): Quick Cross-Subsystem Assign Presets
+            C2D_DrawRectSolid(10, 112, 0.2f, 72, 20.0f, C2D_Color32(0, 120, 85, 255));
+            draw_label(14, 116, 0.5f, 0.25f, C2D_Color32(255, 255, 255, 255), "Play/Pause");
+            C2D_DrawRectSolid(86, 112, 0.2f, 72, 20.0f, C2D_Color32(30, 100, 165, 255));
+            draw_label(92, 116, 0.5f, 0.25f, C2D_Color32(255, 255, 255, 255), "Nav Mute");
+            C2D_DrawRectSolid(162, 112, 0.2f, 72, 20.0f, C2D_Color32(150, 85, 25, 255));
+            draw_label(168, 116, 0.5f, 0.25f, C2D_Color32(255, 255, 255, 255), "Gravel UI");
+            C2D_DrawRectSolid(238, 112, 0.2f, 72, 20.0f, C2D_Color32(80, 45, 45, 255));
+            draw_label(250, 116, 0.5f, 0.25f, C2D_Color32(255, 255, 255, 255), "Unbind");
+
+            // Row 5 (Y=136, H=62): Active Bindings Summary for Selected Page
+            C2D_DrawRectSolid(10, 136, 0.2f, 300, 62.0f, C2D_Color32(25, 32, 46, 255));
+            char sum1[64], sum2[64], sum3[64], sum4[64];
+            snprintf(sum1, sizeof(sum1), "A: %s", controls_get_action_name(controls_get_binding(p, CTRL_BTN_A)));
+            snprintf(sum2, sizeof(sum2), "B: %s", controls_get_action_name(controls_get_binding(p, CTRL_BTN_B)));
+            snprintf(sum3, sizeof(sum3), "X: %s", controls_get_action_name(controls_get_binding(p, CTRL_BTN_X)));
+            snprintf(sum4, sizeof(sum4), "L/R: %s | %s",
+                     controls_get_action_name(controls_get_binding(p, CTRL_BTN_L)),
+                     controls_get_action_name(controls_get_binding(p, CTRL_BTN_R)));
+            draw_label(16, 140, 0.5f, 0.25f, pal->text_primary, sum1);
+            draw_label(16, 154, 0.5f, 0.25f, pal->text_secondary, sum2);
+            draw_label(16, 168, 0.5f, 0.25f, pal->needle_color, sum3);
+            draw_label(16, 182, 0.5f, 0.25f, C2D_Color32(0, 220, 180, 255), sum4);
+
+            // Row 6 (Y=204, H=26): Reset Page | Save Controls
+            C2D_DrawRectSolid(10, 204, 0.2f, 145, 26.0f, C2D_Color32(150, 50, 45, 255));
+            draw_label(36, 211, 0.5f, 0.30f, C2D_Color32(255, 255, 255, 255), "RESET PAGE");
+
+            C2D_DrawRectSolid(165, 204, 0.2f, 145, 26.0f, C2D_Color32(30, 145, 90, 255));
+            draw_label(182, 211, 0.5f, 0.30f, C2D_Color32(255, 255, 255, 255), "SAVE CONTROLS");
+            break;
+        }
+
+        // TAB 8: QR SHARE (ALL 35+ FEATURES ENCODED)
+        case TAB_SHARE_QR: {
+            draw_label(10, 30, 0.5f, 0.40f, C2D_Color32(255, 255, 255, 255), "QR IMPORT / EXPORT (ALL 35+ FEATURES):");
+
+            // Button 1: Generate QR Code (Y = 52, H = 28)
+            C2D_DrawRectSolid(10, 52, 0.2f, 300, 28.0f, C2D_Color32(30, 130, 220, 255));
+            draw_label(55, 59, 0.5f, 0.35f, C2D_Color32(255, 255, 255, 255), "GENERATE CONFIG QR CODE");
+
+            // Button 2: Import from SD (Y = 86, H = 28)
+            C2D_DrawRectSolid(10, 86, 0.2f, 300, 28.0f, C2D_Color32(40, 150, 90, 255));
+            draw_label(45, 93, 0.5f, 0.35f, C2D_Color32(255, 255, 255, 255), "IMPORT FROM SD: import_qr.txt");
+
+            // Button 3: Camera QR Scanner (Y = 120, H = 28)
+            C2D_DrawRectSolid(10, 120, 0.2f, 300, 28.0f, C2D_Color32(140, 60, 180, 255));
+            draw_label(55, 127, 0.5f, 0.35f, C2D_Color32(255, 255, 255, 255), "START CAMERA QR SCANNER");
 
             // Status message
-            draw_label(14, 210, 0.5f, 0.35f, pal->text_secondary, g_nav.ota_status);
-            break;
-        }
+            draw_label(10, 152, 0.5f, 0.28f, pal->needle_color, qr_manager_get_last_status());
 
-        // Local SD Card Music Jukebox Tab (Audio via 3.5mm Car AUX)
-        case TAB_MUSIC_JUKEBOX: {
-            draw_label(14, 34, 0.5f, 0.45f, C2D_Color32(255, 255, 255, 255), "SD CARD JUKEBOX (3.5mm AUX TO JETTA)");
+            // Row: Wi-Fi Config Sync Server (Strict Default OFF) + Persistence Option (Default OFF) (Y=170, H=26)
+            u32 srv_c = config_sync_is_enabled() ? C2D_Color32(0, 145, 95, 255) : C2D_Color32(45, 50, 65, 255);
+            C2D_DrawRectSolid(10, 170, 0.2f, 145, 26.0f, srv_c);
+            draw_label(18, 177, 0.5f, 0.28f, C2D_Color32(255, 255, 255, 255),
+                       config_sync_is_enabled() ? "Sync Srv: ON" : "Sync Srv: OFF");
 
-            audio_track_t* trk = &g_audio.playlist[g_audio.current_track_idx];
-            C2D_DrawRectSolid(12, 54, 0.2f, 296, 50.0f, C2D_Color32(30, 36, 50, 255));
-            draw_label(22, 60, 0.5f, 0.48f, pal->text_primary, trk->title);
-            draw_label(22, 80, 0.5f, 0.38f, pal->needle_color, trk->artist);
+            u32 prs_c = config_sync_is_persist_enabled() ? C2D_Color32(190, 115, 20, 255) : C2D_Color32(45, 50, 65, 255);
+            C2D_DrawRectSolid(165, 170, 0.2f, 145, 26.0f, prs_c);
+            draw_label(173, 177, 0.5f, 0.28f, C2D_Color32(255, 255, 255, 255),
+                       config_sync_is_persist_enabled() ? "Srv Persist: ON" : "Srv Persist: OFF");
 
-            // Transport Control Buttons
-            // [ |<< PREV ]
-            C2D_DrawRectSolid(20, 115, 0.2f, 80, 36.0f, C2D_Color32(40, 50, 70, 255));
-            draw_label(42, 126, 0.5f, 0.45f, C2D_Color32(255, 255, 255, 255), "|<<");
-
-            // [ PLAY / PAUSE ]
-            u32 play_col = g_audio.is_playing ? C2D_Color32(220, 140, 0, 255) : C2D_Color32(0, 180, 100, 255);
-            C2D_DrawRectSolid(120, 115, 0.2f, 80, 36.0f, play_col);
-            draw_label(142, 126, 0.5f, 0.45f, C2D_Color32(255, 255, 255, 255), g_audio.is_playing ? "PAUSE" : "PLAY");
-
-            // [ NEXT >>| ]
-            C2D_DrawRectSolid(220, 115, 0.2f, 80, 36.0f, C2D_Color32(40, 50, 70, 255));
-            draw_label(242, 126, 0.5f, 0.45f, C2D_Color32(255, 255, 255, 255), ">>|");
-
-            // Volume Controls
-            draw_label(20, 168, 0.5f, 0.40f, pal->text_secondary, "Volume:");
-            C2D_DrawRectSolid(90, 162, 0.2f, 40, 26.0f, C2D_Color32(50, 60, 80, 255));
-            draw_label(105, 167, 0.5f, 0.45f, C2D_Color32(255, 255, 255, 255), "-");
-
-            char vol_s[16];
-            snprintf(vol_s, sizeof(vol_s), "%.0f%%", g_audio.volume * 100.0f);
-            draw_label(145, 168, 0.5f, 0.42f, C2D_Color32(0, 220, 255, 255), vol_s);
-
-            C2D_DrawRectSolid(195, 162, 0.2f, 40, 26.0f, C2D_Color32(50, 60, 80, 255));
-            draw_label(210, 167, 0.5f, 0.45f, C2D_Color32(255, 255, 255, 255), "+");
-
-            // Hardware Shortcut Note
-            draw_label(14, 205, 0.5f, 0.35f, pal->text_secondary,
-                       "* Physical Tip: Press L/R shoulder buttons while driving to skip songs!");
-            break;
-        }
-
-        // Sizing & Scaling Tab
-        case TAB_SCALE: {
-            draw_label(14, 34, 0.5f, 0.45f, C2D_Color32(255, 255, 255, 255), "GRAPHIC SIZING & SCALING OPTIONS");
-
-            draw_label(16, 58, 0.5f, 0.38f, pal->text_secondary, "Gauge Size:");
-            C2D_DrawRectSolid(135, 52, 0.2f, 32, 22, C2D_Color32(50, 60, 80, 255));
-            draw_label(145, 56, 0.5f, 0.40f, C2D_Color32(255, 255, 255, 255), "-");
-            char gs_str[16];
-            snprintf(gs_str, sizeof(gs_str), "%.1fx", cfg->gauge_scale);
-            draw_label(180, 58, 0.5f, 0.38f, C2D_Color32(0, 220, 255, 255), gs_str);
-            C2D_DrawRectSolid(225, 52, 0.2f, 32, 22, C2D_Color32(50, 60, 80, 255));
-            draw_label(235, 56, 0.5f, 0.40f, C2D_Color32(255, 255, 255, 255), "+");
-
-            draw_label(16, 88, 0.5f, 0.38f, pal->text_secondary, "Map Zoom:");
-            C2D_DrawRectSolid(135, 82, 0.2f, 32, 22, C2D_Color32(50, 60, 80, 255));
-            draw_label(145, 86, 0.5f, 0.40f, C2D_Color32(255, 255, 255, 255), "-");
-            char ms_str[16];
-            snprintf(ms_str, sizeof(ms_str), "%.1fx", cfg->map_scale);
-            draw_label(180, 88, 0.5f, 0.38f, C2D_Color32(0, 220, 255, 255), ms_str);
-            C2D_DrawRectSolid(225, 82, 0.2f, 32, 22, C2D_Color32(50, 60, 80, 255));
-            draw_label(235, 86, 0.5f, 0.40f, C2D_Color32(255, 255, 255, 255), "+");
-
-            draw_label(16, 118, 0.5f, 0.38f, pal->text_secondary, "Text Scale:");
-            C2D_DrawRectSolid(135, 112, 0.2f, 32, 22, C2D_Color32(50, 60, 80, 255));
-            draw_label(145, 116, 0.5f, 0.40f, C2D_Color32(255, 255, 255, 255), "-");
-            char ts_str[16];
-            snprintf(ts_str, sizeof(ts_str), "%.1fx", cfg->text_scale);
-            draw_label(180, 118, 0.5f, 0.38f, C2D_Color32(0, 220, 255, 255), ts_str);
-            C2D_DrawRectSolid(225, 112, 0.2f, 32, 22, C2D_Color32(50, 60, 80, 255));
-            draw_label(235, 116, 0.5f, 0.40f, C2D_Color32(255, 255, 255, 255), "+");
-
-            // Reset Button
-            C2D_DrawRectSolid(16, 175, 0.2f, 288, 28, C2D_Color32(40, 50, 70, 255));
-            draw_label(65, 182, 0.5f, 0.40f, C2D_Color32(255, 255, 255, 255), "RESET ALL SCALES TO 1.0x");
-            break;
-        }
-
-        case TAB_STYLES: {
-            draw_label(14, 38, 0.5f, 0.45f, C2D_Color32(255, 255, 255, 255), "DASHBOARD THEMES & VISUALS");
-            for (int i = 0; i < THEME_COUNT; i++) {
-                float by = 64.0f + (i * 36.0f);
-                bool is_active = (theme_get_current() == (dashboard_theme_id_t)i);
-                u32 btn_col = is_active ? C2D_Color32(0, 150, 220, 255) : C2D_Color32(35, 42, 56, 255);
-                C2D_DrawRectSolid(14, by, 0.2f, 292, 30.0f, btn_col);
-                char t_str[64];
-                snprintf(t_str, sizeof(t_str), "%s %s", theme_get_name((dashboard_theme_id_t)i), is_active ? "(ACTIVE)" : "");
-                draw_label(24, by + 6.0f, 0.5f, 0.42f, C2D_Color32(255, 255, 255, 255), t_str);
-            }
-            break;
-        }
-
-        case TAB_SHARE_QR: {
-            draw_label(14, 38, 0.5f, 0.45f, C2D_Color32(255, 255, 255, 255), "LAYOUT & SCALING QR SHARING");
-            C2D_DrawRectSolid(14, 64, 0.2f, 292, 34.0f, C2D_Color32(0, 140, 200, 255));
-            draw_label(45, 74, 0.5f, 0.45f, C2D_Color32(255, 255, 255, 255), "GENERATE LAYOUT QR CODE");
-
-            C2D_DrawRectSolid(14, 108, 0.2f, 292, 34.0f, C2D_Color32(60, 160, 80, 255));
-            draw_label(45, 118, 0.5f, 0.45f, C2D_Color32(255, 255, 255, 255), "SCAN QR WITH 3DS CAMERA");
-
-            C2D_DrawRectSolid(14, 152, 0.2f, 292, 34.0f, C2D_Color32(45, 52, 68, 255));
-            draw_label(60, 162, 0.5f, 0.45f, C2D_Color32(255, 255, 255, 255), "SAVE LAYOUT TO SD CARD");
+            draw_label(10, 200, 0.5f, 0.25f, C2D_Color32(0, 220, 255, 255), g_config_sync.status_str);
+            draw_label(10, 214, 0.5f, 0.24f, pal->text_secondary, "Encodes styles, scales, features, themes & sync options.");
             break;
         }
 
         default:
             break;
     }
+
+    // Hardware hotkey feedback toast bar (1.8 seconds)
+    if (g_controls.last_action_toast[0] != '\0' && (osGetTime() - g_controls.toast_timestamp_ms) < 1800) {
+        C2D_DrawRectSolid(8, 224, 0.88f, 304, 15.0f, C2D_Color32(15, 30, 50, 240));
+        draw_label(14, 226, 0.90f, 0.25f, C2D_Color32(255, 220, 80, 255), g_controls.last_action_toast);
+    }
 }
 
 // -------------------------------------------------------------
-// Touch & Key Input Handling
+// D.2 Gravel GUI Touch Handler (Oversized Quadrants >= 70x70px)
+// -------------------------------------------------------------
+static void handle_gravel_gui_touch(touchPosition touch) {
+    layout_config_t* cfg = layout_get_current();
+
+    // Oversized Top Navigation Bar (Y < 42)
+    if (touch.py < 42) {
+        if (touch.px < 88) {
+            ui_cycle_tab(-1);
+        } else if (touch.px < 234) {
+            layout_toggle_gravel_gui();
+            layout_save_to_sd();
+        } else {
+            ui_cycle_tab(+1);
+        }
+        return;
+    }
+
+    // Determine tapped quadrant (0:TL, 1:TR, 2:BL, 3:BR)
+    int col = (touch.px < 160) ? 0 : 1;
+    int row = (touch.py < 141) ? 0 : 1;
+    int quad = row * 2 + col;
+
+    switch (s_active_tab) {
+        case TAB_GAUGES:
+            if (quad == 0) { layout_cycle_style(); layout_save_to_sd(); }
+            else if (quad == 1) { cfg->units = (cfg->units == UNITS_IMPERIAL) ? UNITS_METRIC : UNITS_IMPERIAL; layout_save_to_sd(); }
+            else if (quad == 2) { layout_cycle_split_left(); layout_save_to_sd(); }
+            else { layout_cycle_split_right(); layout_save_to_sd(); }
+            break;
+
+        case TAB_NAVIGATION:
+            if (quad == 0) {
+                if (g_nav.is_navigating) nav_cancel_route();
+                else nav_start_route_to(30.2672f, -97.7431f, "Home");
+            } else if (quad == 1) {
+                audio_toggle_play_pause();
+            } else if (quad == 2) {
+                nav_cycle_verbosity();
+                layout_save_to_sd();
+            } else {
+                nav_toggle_turn_speed_advisory();
+                layout_save_to_sd();
+            }
+            break;
+
+        case TAB_JUKEBOX_SYNTH:
+            if (quad == 0) audio_toggle_play_pause();
+            else if (quad == 1) audio_next_track();
+            else if (quad == 2) audio_prev_track();
+            else { audio_toggle_ducking_enabled(); layout_save_to_sd(); }
+            break;
+
+        case TAB_SAFETY_COACH:
+            if (quad == 0) { env_toggle_black_ice(); layout_save_to_sd(); }
+            else if (quad == 1) { env_toggle_grade_advisor(); layout_save_to_sd(); }
+            else if (quad == 2) { safety_camera_toggle(); layout_save_to_sd(); }
+            else { controls_execute_action(ACTION_ALERT_DISMISS); }
+            break;
+
+        case TAB_CONTROLS:
+            if (quad == 0) g_controls.editor_selected_page = (g_controls.editor_selected_page + 1) % CTRL_MAX_PAGES;
+            else if (quad == 1) g_controls.editor_selected_btn = (g_controls.editor_selected_btn + 1) % CTRL_BTN_COUNT;
+            else if (quad == 2) {
+                controls_cycle_binding(g_controls.editor_selected_page,
+                                       (ctrl_button_id_t)g_controls.editor_selected_btn, +1);
+            } else {
+                controls_save_to_sd();
+            }
+            break;
+
+        default:
+            if (quad == 0) { theme_cycle_next(); layout_save_to_sd(); }
+            else if (quad == 1) audio_toggle_play_pause();
+            else if (quad == 2) { layout_cycle_style(); layout_save_to_sd(); }
+            else controls_execute_action(ACTION_ALERT_DISMISS);
+            break;
+    }
+}
+
+// -------------------------------------------------------------
+// Touch & Key Input Handling (Pro V2.4)
 // -------------------------------------------------------------
 void ui_handle_touch(touchPosition touch, u32 kDown) {
     if (!(kDown & KEY_TOUCH)) return;
 
+    // Tap anywhere to close active QR code display or scanner
     if (qr_manager_get_state() != QR_VIEW_NONE) {
         qr_manager_close();
         return;
     }
 
-    // Top Tabs
+    layout_config_t* cfg = layout_get_current();
+
+    if (cfg->gravel_gui_enabled) {
+        handle_gravel_gui_touch(touch);
+        return;
+    }
+
+    // Check top tab bar
     if (touch.py < 28) {
-        float tab_w = 320.0f / TAB_COUNT;
-        int selected = (int)(touch.px / tab_w);
-        if (selected >= 0 && selected < TAB_COUNT) {
-            s_active_tab = (bottom_tab_t)selected;
+        float tab_w = 320.0f / (float)TAB_COUNT;
+        int clicked_tab = (int)(touch.px / tab_w);
+        if (clicked_tab >= 0 && clicked_tab < TAB_COUNT) {
+            s_active_tab = (bottom_tab_t)clicked_tab;
         }
         return;
     }
 
-    layout_config_t* cfg = layout_get_current();
-
     switch (s_active_tab) {
         case TAB_GAUGES:
-            if (touch.py >= 36 && touch.py <= 62) {
+            if (touch.py >= 28 && touch.py <= 50) {
                 layout_cycle_style();
-                layout_save_to_sd();
-            } else if (touch.py >= 68 && touch.py <= 94 && touch.px < 160) {
+            } else if (touch.py >= 52 && touch.py <= 74 && touch.px < 160) {
                 cfg->units = (cfg->units == UNITS_IMPERIAL) ? UNITS_METRIC : UNITS_IMPERIAL;
+                layout_save_to_sd();
+            }
+            // 4 Powertrain Diagnostics Toggles:
+            else if (touch.py >= 146 && touch.py <= 170) {
+                if (touch.px < 160) {
+                    powertrain_health_toggle_shift_analyzer();
+                } else {
+                    powertrain_health_toggle_carbon_check();
+                }
+                layout_save_to_sd();
+            } else if (touch.py >= 174 && touch.py <= 198) {
+                if (touch.px < 160) {
+                    powertrain_health_toggle_octane_meter();
+                } else {
+                    powertrain_health_toggle_cold_protection();
+                }
+                layout_save_to_sd();
+            } else if (touch.py >= 202 && touch.py <= 226) {
+                if (touch.px < 160) {
+                    brake_thermal_toggle_enabled();
+                } else {
+                    battery_monitor_toggle();
+                }
                 layout_save_to_sd();
             }
             break;
 
         case TAB_NAVIGATION:
-            // Destination items
-            if (touch.py >= 54 && touch.py <= 86) {
-                nav_start_route_to(30.2672f, -97.7431f, "Home");
-            } else if (touch.py >= 90 && touch.py <= 122) {
-                nav_start_route_to(30.2747f, -97.7404f, "Work / Office");
-            } else if (touch.py >= 126 && touch.py <= 158) {
-                nav_start_route_to(30.3120f, -97.7150f, "VW Service Center");
-            }
-            // Cancel Route / Navigate Home
-            else if (touch.py >= 168 && touch.py <= 198 && touch.px < 160) {
-                if (g_nav.is_navigating) nav_cancel_route();
-                else nav_start_route_to(30.2672f, -97.7431f, "Home");
-            }
-            // Hotspot OTA Update Button
-            else if (touch.py >= 168 && touch.py <= 198 && touch.px >= 160) {
-                nav_trigger_hotspot_ota_update("all");
-            }
-            break;
-
-        case TAB_MUSIC_JUKEBOX:
-            // Prev track
-            if (touch.py >= 115 && touch.py <= 151 && touch.px >= 20 && touch.px <= 100) {
-                audio_prev();
-            }
-            // Play / Pause
-            else if (touch.py >= 115 && touch.py <= 151 && touch.px >= 120 && touch.px <= 200) {
-                audio_toggle();
-            }
-            // Next track
-            else if (touch.py >= 115 && touch.py <= 151 && touch.px >= 220 && touch.px <= 300) {
-                audio_next();
-            }
-            // Vol -
-            else if (touch.py >= 162 && touch.py <= 188 && touch.px >= 90 && touch.px <= 130) {
-                audio_set_volume(g_audio.volume - 0.1f);
-            }
-            // Vol +
-            else if (touch.py >= 162 && touch.py <= 188 && touch.px >= 195 && touch.px <= 235) {
-                audio_set_volume(g_audio.volume + 0.1f);
+            if (touch.py >= 70 && touch.py <= 95) {
+                if (touch.px < 160) {
+                    if (g_nav.is_navigating) nav_cancel_route();
+                    else nav_start_route_to(30.2672f, -97.7431f, "Home");
+                } else {
+                    nav_trigger_hotspot_ota_update("");
+                }
+            } else if (touch.py >= 96 && touch.py <= 119) {
+                speed_limit_cycle_standard();
+                layout_save_to_sd();
+            } else if (touch.py >= 120 && touch.py <= 143) {
+                if (touch.px < 160) {
+                    nav_cycle_verbosity();
+                } else {
+                    nav_toggle_turn_speed_advisory();
+                }
+                layout_save_to_sd();
+            } else if (touch.py >= 144 && touch.py <= 167) {
+                if (touch.px < 160) {
+                    nav_toggle_corner_advisory();
+                } else {
+                    nav_toggle_voice_prompts();
+                }
+                layout_save_to_sd();
+            } else if (touch.py >= 168 && touch.py <= 192) {
+                nav_toggle_accessibility_contrast();
+                layout_save_to_sd();
+            } else if (touch.py >= 194 && touch.py <= 215) {
+                if (touch.px < 109) {
+                    nav_toggle_perspective_3d_map();
+                } else if (touch.px < 211) {
+                    nav_toggle_speed_auto_zoom();
+                } else {
+                    dead_reckoning_toggle();
+                }
+                layout_save_to_sd();
             }
             break;
 
-        case TAB_SCALE:
-            if (touch.py >= 52 && touch.py <= 74) {
-                if (touch.px >= 135 && touch.px <= 167) layout_adjust_gauge_scale(-0.1f);
-                else if (touch.px >= 225 && touch.px <= 257) layout_adjust_gauge_scale(+0.1f);
-            } else if (touch.py >= 82 && touch.py <= 104) {
-                if (touch.px >= 135 && touch.px <= 167) layout_adjust_map_scale(-0.1f);
-                else if (touch.px >= 225 && touch.px <= 257) layout_adjust_map_scale(+0.1f);
-            } else if (touch.py >= 112 && touch.py <= 134) {
-                if (touch.px >= 135 && touch.px <= 167) layout_adjust_text_scale(-0.1f);
-                else if (touch.px >= 225 && touch.px <= 257) layout_adjust_text_scale(+0.1f);
-            } else if (touch.py >= 175 && touch.py <= 203) {
-                cfg->gauge_scale = 1.0f;
-                cfg->tile_scale = 1.0f;
-                cfg->text_scale = 1.0f;
-                cfg->model_3d_scale = 1.0f;
-                cfg->shift_bar_scale = 1.0f;
-                cfg->map_scale = 1.0f;
-            }
-            layout_save_to_sd();
-            break;
-
-        case TAB_STYLES:
-            for (int i = 0; i < THEME_COUNT; i++) {
-                float by = 64.0f + (i * 36.0f);
-                if (touch.py >= by && touch.py <= by + 30.0f) {
-                    theme_set((dashboard_theme_id_t)i);
-                    cfg->theme = (dashboard_theme_id_t)i;
+        case TAB_JUKEBOX_SYNTH:
+            // Jukebox Prev / Play / Next / Ducking
+            if (touch.py >= 56 && touch.py <= 82) {
+                if (touch.px >= 10 && touch.px <= 64) audio_prev_track();
+                else if (touch.px >= 70 && touch.px <= 144) audio_toggle_play_pause();
+                else if (touch.px >= 150 && touch.px <= 204) audio_next_track();
+                else if (touch.px >= 212 && touch.px <= 310) {
+                    audio_toggle_ducking_enabled();
                     layout_save_to_sd();
-                    break;
+                }
+            }
+            // Master Synth Toggle
+            else if (touch.py >= 98 && touch.py <= 124 && touch.px <= 110) {
+                synth_toggle_master();
+                layout_save_to_sd();
+            }
+            // Tone Profile Cycle
+            else if (touch.py >= 98 && touch.py <= 124 && touch.px >= 114) {
+                synth_cycle_tone_mode();
+                layout_save_to_sd();
+            }
+            // 6-Layer Toggles Grid
+            else if (touch.py >= 126 && touch.py <= 204) {
+                int col = (touch.px < 160) ? 0 : 1;
+                int row = (touch.py - 126) / 26;
+                int idx = row * 2 + col;
+                int layer_map[6] = { 0, 1, 2, 4, 5, 7 }; // Turbo, Pops, Shift, Flutter, Dogbox, Squeal
+                if (idx >= 0 && idx < 6) {
+                    synth_toggle_layer(layer_map[idx]);
+                    layout_save_to_sd();
+                }
+            }
+            // Synth Volume
+            else if (touch.py >= 208 && touch.py <= 230) {
+                if (touch.px >= 100 && touch.px <= 140) synth_set_volume(g_synth.master_volume - 0.05f);
+                else if (touch.px >= 205 && touch.px <= 245) synth_set_volume(g_synth.master_volume + 0.05f);
+                layout_save_to_sd();
+            }
+            break;
+
+        case TAB_SAFETY_COACH:
+            // Camera toggle
+            if (touch.py >= 48 && touch.py <= 76 && touch.px < 160) {
+                safety_camera_toggle();
+                layout_save_to_sd();
+            }
+            // Tire monitor toggle
+            else if (touch.py >= 48 && touch.py <= 76 && touch.px >= 165) {
+                safety_tire_toggle();
+                layout_save_to_sd();
+            }
+            // Black Ice Warning toggle (Y=80..104, left)
+            else if (touch.py >= 80 && touch.py <= 104 && touch.px < 160) {
+                env_toggle_black_ice();
+                layout_save_to_sd();
+            }
+            // Tire calibrate baseline (Y=80..104, right)
+            else if (touch.py >= 80 && touch.py <= 104 && touch.px >= 165) {
+                safety_tire_start_calibration();
+            }
+            // Hypermiling Guy coach toggle
+            else if (touch.py >= 110 && touch.py <= 138 && touch.px < 160) {
+                fuel_coach_toggle();
+                layout_save_to_sd();
+            }
+            // Reset trip fuel cost
+            else if (touch.py >= 110 && touch.py <= 138 && touch.px >= 165) {
+                fuel_coach_reset_trip();
+            }
+            // Gas price +/- & Grade/Gear advisor toggle
+            else if (touch.py >= 166 && touch.py <= 192) {
+                if (touch.px <= 60) fuel_coach_adjust_price(-0.05f);
+                else if (touch.px >= 155 && touch.px <= 207) fuel_coach_adjust_price(+0.05f);
+                else if (touch.px >= 210) env_toggle_grade_advisor();
+                layout_save_to_sd();
+            }
+            // Wi-Fi hotspot gas price update
+            else if (touch.py >= 200 && touch.py <= 228) {
+                fuel_coach_update_price_wifi();
+                layout_save_to_sd();
+            }
+            break;
+
+        case TAB_MII_COPILOT:
+            // Mode cycle
+            if (touch.py >= 48 && touch.py <= 76 && touch.px <= 200) {
+                mii_copilot_cycle_mode();
+                layout_save_to_sd();
+            }
+            // Behavior toggles
+            else if (touch.py >= 98 && touch.py <= 220) {
+                int col = (touch.px < 160) ? 0 : 1;
+                int row = (touch.py - 98) / 30;
+                int idx = row * 2 + col;
+                if (idx >= 0 && idx < 8) {
+                    mii_copilot_toggle_behavior((mii_behavior_flags_t)(1 << idx));
+                    layout_save_to_sd();
                 }
             }
             break;
 
+        case TAB_SERVICE:
+            for (int i = 0; i < 5; i++) {
+                float ry = 48.0f + (i * 32.0f);
+                if (touch.py >= ry && touch.py <= (ry + 28.0f) && touch.px >= 225) {
+                    maintenance_reset_service((service_item_id_t)i);
+                }
+            }
+            break;
+
+        case TAB_SCALE:
+            for (int i = 0; i < 5; i++) {
+                float sy = 50.0f + (i * 32.0f);
+                if (touch.py >= sy && touch.py <= (sy + 26.0f)) {
+                    if (touch.px >= 120 && touch.px <= 160) {
+                        if (i == 0) layout_adjust_gauge_scale(-0.05f);
+                        else if (i == 1) cfg->tile_scale -= 0.05f;
+                        else if (i == 2) layout_adjust_text_scale(-0.05f);
+                        else if (i == 3) layout_adjust_model_scale(-0.05f);
+                        else if (i == 4) layout_adjust_shift_scale(-0.05f);
+                        layout_save_to_sd();
+                    } else if (touch.px >= 240 && touch.px <= 280) {
+                        if (i == 0) layout_adjust_gauge_scale(+0.05f);
+                        else if (i == 1) cfg->tile_scale += 0.05f;
+                        else if (i == 2) layout_adjust_text_scale(+0.05f);
+                        else if (i == 3) layout_adjust_model_scale(+0.05f);
+                        else if (i == 4) layout_adjust_shift_scale(+0.05f);
+                        layout_save_to_sd();
+                    }
+                }
+            }
+            // D.4 Split-Pane Left / Right selectors (Y=208..236)
+            if (touch.py >= 208 && touch.py <= 236) {
+                if (touch.px < 160) {
+                    layout_cycle_split_left();
+                } else {
+                    layout_cycle_split_right();
+                }
+                layout_save_to_sd();
+            }
+            break;
+
+        case TAB_STYLES:
+            if (touch.py >= 40 && touch.py <= 164) {
+                int col = (touch.px < 160) ? 0 : 1;
+                int row = (touch.py - 40) / 25;
+                int idx = row * 2 + col;
+                if (idx >= 0 && idx < THEME_COUNT) {
+                    theme_set((dashboard_theme_id_t)idx);
+                    layout_save_to_sd();
+                }
+            } else if (touch.py >= 166 && touch.py <= 192) {
+                if (touch.px < 109) {
+                    day_night_toggle_enabled();
+                    if (!day_night_is_enabled()) {
+                        theme_set(cfg->theme);
+                    }
+                } else if (touch.px < 211) {
+                    day_night_cycle_day_theme();
+                } else {
+                    day_night_cycle_night_theme();
+                }
+                layout_save_to_sd();
+            } else if (touch.py >= 194 && touch.py <= 224) {
+                if (touch.px < 109) {
+                    layout_toggle_gravel_gui();
+                } else if (touch.px < 211) {
+                    layout_toggle_stereo_3d_depth();
+                } else {
+                    layout_toggle_driver_alerts_front_left();
+                }
+                layout_save_to_sd();
+            }
+            break;
+
+        case TAB_CONTROLS: {
+            int p = g_controls.editor_selected_page;
+            ctrl_button_id_t btn = (ctrl_button_id_t)g_controls.editor_selected_btn;
+
+            if (touch.py >= 30 && touch.py <= 52) {
+                if (touch.px < 50) {
+                    g_controls.editor_selected_page = (p + CTRL_MAX_PAGES - 1) % CTRL_MAX_PAGES;
+                } else if (touch.px >= 270) {
+                    g_controls.editor_selected_page = (p + 1) % CTRL_MAX_PAGES;
+                }
+            } else if (touch.py >= 56 && touch.py <= 78) {
+                if (touch.px < 50) {
+                    g_controls.editor_selected_btn = ((int)btn + CTRL_BTN_COUNT - 1) % CTRL_BTN_COUNT;
+                } else if (touch.px >= 198 && touch.px <= 238) {
+                    g_controls.editor_selected_btn = ((int)btn + 1) % CTRL_BTN_COUNT;
+                } else if (touch.px >= 240) {
+                    g_controls.capture_button_mode = !g_controls.capture_button_mode;
+                }
+            } else if (touch.py >= 82 && touch.py <= 108) {
+                if (touch.px < 50) {
+                    controls_cycle_binding(p, btn, -1);
+                } else if (touch.px >= 270) {
+                    controls_cycle_binding(p, btn, +1);
+                }
+            } else if (touch.py >= 112 && touch.py <= 134) {
+                if (touch.px < 84) controls_set_binding(p, btn, ACTION_MUSIC_PLAY_PAUSE);
+                else if (touch.px < 160) controls_set_binding(p, btn, ACTION_NAV_TOGGLE_MUTE);
+                else if (touch.px < 236) controls_set_binding(p, btn, ACTION_TOGGLE_GRAVEL_GUI);
+                else controls_set_binding(p, btn, ACTION_NONE);
+                controls_save_to_sd();
+            } else if (touch.py >= 202 && touch.py <= 232) {
+                if (touch.px < 160) {
+                    controls_reset_page_defaults(p);
+                    controls_save_to_sd();
+                } else {
+                    controls_save_to_sd();
+                    snprintf(g_controls.last_action_toast, sizeof(g_controls.last_action_toast),
+                             "SAVED: controls.cfg");
+                    g_controls.toast_timestamp_ms = osGetTime();
+                }
+            }
+            break;
+        }
+
         case TAB_SHARE_QR:
-            if (touch.py >= 64 && touch.py <= 98) qr_manager_show_current_layout();
-            else if (touch.py >= 108 && touch.py <= 142) qr_manager_start_scanner();
-            else if (touch.py >= 152 && touch.py <= 186) layout_save_to_sd();
+            if (touch.py >= 50 && touch.py <= 82) {
+                qr_manager_show_current_layout();
+            } else if (touch.py >= 84 && touch.py <= 116) {
+                qr_manager_import_from_file("sdmc:/3ds/jetta_telemetry_pro_v2_4/import_qr.txt");
+            } else if (touch.py >= 118 && touch.py <= 150) {
+                qr_manager_start_scanner();
+            } else if (touch.py >= 168 && touch.py <= 198) {
+                if (touch.px < 160) {
+                    config_sync_toggle();
+                } else {
+                    config_sync_toggle_persist();
+                }
+                layout_save_to_sd();
+            }
             break;
 
         default:
@@ -588,26 +1943,6 @@ void ui_handle_touch(touchPosition touch, u32 kDown) {
     }
 }
 
-void ui_handle_keys(u32 kDown) {
-    if (kDown & KEY_B) {
-        if (qr_manager_get_state() != QR_VIEW_NONE) qr_manager_close();
-    }
-    // L / R Shoulder Button In-Car Hotkeys: Track Skip / Prev!
-    if (kDown & (KEY_L | KEY_ZL)) {
-        audio_prev();
-    }
-    if (kDown & (KEY_R | KEY_ZR)) {
-        audio_next();
-    }
-    // X Button: Cycle theme
-    if (kDown & KEY_X) {
-        theme_cycle_next();
-        layout_get_current()->theme = theme_get_current();
-        layout_save_to_sd();
-    }
-    // Y Button: Cycle layout
-    if (kDown & KEY_Y) {
-        layout_cycle_style();
-        layout_save_to_sd();
-    }
+void ui_handle_keys(u32 kDown, u32 kHeld) {
+    controls_handle_keys((int)s_active_tab, kDown, kHeld);
 }

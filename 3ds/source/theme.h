@@ -4,16 +4,24 @@
 #include <3ds.h>
 #include <citro2d.h>
 #include <stdint.h>
+#include <stdbool.h>
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 typedef enum {
-    THEME_VW_INDIGO = 0,    // Classic Volkswagen Mk5/Mk6 Indigo Blue Glow + Red Needles
-    THEME_GAMEBOY_RETRO = 1,// Nintendo Game Boy DMG 4-shade Pea-Soup Green / Pixel Art
-    THEME_CYBER_RACING = 2, // Modern Digital Dash, Carbon/OLED Dark, Cyan/Redline Shift Bar
-    THEME_COUNT
+    THEME_VW_INDIGO        = 0, // Classic Volkswagen Mk5/Mk6 Indigo Blue Glow + Red Needles
+    THEME_GAMEBOY_RETRO    = 1, // Nintendo Game Boy DMG 4-shade Pea-Soup Green / Pixel Art
+    THEME_CYBER_RACING     = 2, // Modern Digital Dash, Carbon/OLED Dark, Cyan/Redline Shift Bar
+    THEME_GRAN_TURISMO     = 3, // Gran Turismo Pro Motorsport HUD (Carbon, White/Blue/Red Shift Lights)
+    THEME_AUDI_SPORT_RALLY = 4, // Audi Sport Quattro Group B Rally Cluster (Matte Black, Red & Amber)
+    THEME_PORSCHE_MARTINI  = 5, // Porsche Martini Racing Livery (White/Silver Dial, Navy, Cyan & Crimson)
+    THEME_INITIAL_D_TOFU   = 6, // Midnight Touge AE86 Digital Cluster (Retro Amber Monochrome LCD)
+    THEME_FORMULA_ONE      = 7, // Modern F1 Steering Wheel Telemetry (Carbon, Fluor Yellow & Purple Delta)
+    THEME_STEALTH_OLED_RED = 8, // Audi RS Night Vision Red (Pitch OLED Black & Monochromatic Red)
+    THEME_GTI_CLARK_PLAID  = 9, // Volkswagen GTI Heritage (Anthracite Metal, Red Pinstripe & White Ticks)
+    THEME_COUNT            = 10
 } dashboard_theme_id_t;
 
 typedef struct {
