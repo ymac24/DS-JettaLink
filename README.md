@@ -2,12 +2,6 @@
 
 A high-performance digital telemetry dashboard, motorsport data logger, and deep CAN diagnostic tool for the **2013 Volkswagen Jetta SE (2.5L 5-Cylinder 07K, Aisin 09G Automatic)** running on the **New Nintendo 3DS XL** via the **ESP32 High-Speed CAN Bridge (Option B)**.
 
-> **Note on Versioning:**  
-> This Pro Edition is maintained in its own dedicated project directory:  
-> `C:\Users\camden\.gemini\antigravity\scratch\jetta_3ds_telemetry_pro\`  
-> Your original Version 1 remains completely untouched at:  
-> `C:\Users\camden\.gemini\antigravity\scratch\jetta_3ds_telemetry\`
-
 ---
 
 ## ⚡ What's New in the Pro Edition
