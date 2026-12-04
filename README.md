@@ -2,11 +2,6 @@
 
 A completely phone-free, self-contained in-dash digital cockpit and telemetry computer for the **2013 Volkswagen Jetta SE (2.5L 07K, Aisin 09G Automatic)** running on the **New Nintendo 3DS XL**.
 
-> **Project Versioning Structure:**  
-> * **V1 Base (OBD-II Direct):** [`jetta_3ds_telemetry`](file:///C:/Users/camden/.gemini/antigravity/scratch/jetta_3ds_telemetry)  
-> * **Pro V1 (Deep CAN & Scaling):** [`jetta_3ds_telemetry_pro`](file:///C:/Users/camden/.gemini/antigravity/scratch/jetta_3ds_telemetry_pro)  
-> * **Pro V2.0 (Deep CAN + Offline Sat-Nav + Hotspot Updates + SD Jukebox):** [`jetta_3ds_telemetry_pro_v2`](file:///C:/Users/camden/.gemini/antigravity/scratch/jetta_3ds_telemetry_pro_v2)  
-
 ---
 
 ## 🚀 What's New in Pro V2.0
