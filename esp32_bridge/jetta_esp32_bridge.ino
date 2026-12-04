@@ -1,27 +1,21 @@
 /*
- * 2013 VW Jetta SE (2.5L 07K, Automatic 09G) — Deep CAN Telemetry Bridge (Pro Edition)
+ * 2013 VW Jetta SE (2.5L 07K, Automatic) — ESP32 Deep CAN + GPS Bridge (Pro V2.0)
  * 
  * Hardware:
  *   - ESP32 Development Board (ESP32-WROOM-32 / S3)
- *   - SN65HVD230 3.3V CAN Bus Transceiver (or MCP2515 module)
+ *   - SN65HVD230 3.3V CAN Transceiver (OBD-II CAN High Pin 6, CAN Low Pin 14)
  *     - ESP32 GPIO 4  -> CAN TX (Transceiver CTX)
  *     - ESP32 GPIO 5  -> CAN RX (Transceiver CRX)
+ *   - u-blox NEO-6M GPS Module (with ceramic antenna):
+ *     - ESP32 GPIO 16 -> GPS TX (Serial2 RX)
+ *     - ESP32 GPIO 17 -> GPS RX (Serial2 TX)
  *     - 3.3V & GND
- *   - 2013 Jetta OBD-II Port Connections:
- *     - Pin 6:  CAN-High (Powertrain CAN 500 kbps)
- *     - Pin 14: CAN-Low
- *     - Pin 4/5: Chassis / Signal Ground
- *     - Pin 16: 12V Battery Power (via 12V->5V buck converter to ESP32 VIN)
+ *   - 12V to 5V DC-DC Step-Down Buck Converter (from OBD-II Pin 16 12V to ESP32 VIN)
  * 
- * Capabilities:
- *   - Decodes passive VW PQ35 high-speed CAN frames:
- *       ID 0x0C2 / 0x0C0: Steering Angle Sensor (G85)
- *       ID 0x1A0 / 0x0A0: ESP Wheel Speeds (FL, FR, RL, RR) & Master Cylinder Brake Pressure
- *       ID 0x540 / 0x218: Aisin 09G Transmission Current Gear, Target Gear, ATF Temp, TCC Lockup
- *       ID 0x280 / 0x288: Bosch Engine RPM, Crankshaft Torque (Nm), Coolant Temp, Throttle %
- *       ID 0x380 / 0x470: BCM Door Latches (Driver, Pass, RL, RR, Trunk, Hood) & Lighting
- *   - Polls active diagnostic PIDs for 5-cylinder knock/misfires, AFR, A/C pressure
- *   - Broadcasts packed 64-byte binary telemetry at 50Hz via UDP to Nintendo 3DS
+ * Functions:
+ *   - Reads Jetta Powertrain CAN at 500 kbps (RPM, Torque, ATF Temp, Gear, 4-Wheel Speeds, Steering, Doors)
+ *   - Reads live Satellite GPS NMEA stream (Latitude, Longitude, Course, Speed, Satellites)
+ *   - Broadcasts packed 80-byte binary telemetry at 50Hz via UDP to Nintendo 3DS
  */
 
 #include <WiFi.h>
@@ -35,11 +29,15 @@ const uint16_t UDP_PORT = 35555;
 #define CAN_TX_PIN GPIO_NUM_4
 #define CAN_RX_PIN GPIO_NUM_5
 
+#define GPS_RX_PIN 16
+#define GPS_TX_PIN 17
+
+HardwareSerial gpsSerial(2); // Serial2 for NEO-6M GPS
 WiFiUDP udp;
 
 #pragma pack(push, 1)
 typedef struct {
-    uint32_t magic;             // 0x56574341 ('VWCA')
+    uint32_t magic;             // 0x56574342 ('VWCB' Pro V2)
     uint16_t packet_seq;
     
     // Engine Core
@@ -91,6 +89,15 @@ typedef struct {
     uint8_t  ac_torque_nm;      // A/C Compressor Absorbed Torque (Nm)
     int8_t   evap_temp_c;       // Evaporator Temp °C
 
+    // Satellite GPS Navigation Data (From ESP32 NEO-6M Module)
+    int32_t  gps_lat_e7;        // Latitude * 10,000,000
+    int32_t  gps_lon_e7;        // Longitude * 10,000,000
+    uint16_t gps_heading_deg;   // Heading in 0.1 deg (0 - 3600)
+    uint16_t gps_speed_cms;     // Speed in cm/s
+    int16_t  gps_alt_m;         // Altitude in meters
+    uint8_t  gps_satellites;    // Satellite count
+    uint8_t  gps_fix;           // 0: No Fix, 1: 2D/3D Lock
+
     uint8_t  dtc_count;
     uint8_t  flags;             // bit 0: CEL active, bit 1: ESP active
     uint16_t checksum;
@@ -103,146 +110,169 @@ static uint32_t s_last_broadcast = 0;
 
 void setupCAN() {
     twai_general_config_t g_config = TWAI_GENERAL_CONFIG_DEFAULT(CAN_TX_PIN, CAN_RX_PIN, TWAI_MODE_NORMAL);
-    twai_timing_config_t t_config = TWAI_TIMING_CONFIG_500KBITS(); // VW 500 kbps
+    twai_timing_config_t t_config = TWAI_TIMING_CONFIG_500KBITS(); // 500 kbps for VW PQ35
     twai_filter_config_t f_config = TWAI_FILTER_CONFIG_ACCEPT_ALL();
 
     if (twai_driver_install(&g_config, &t_config, &f_config) == ESP_OK) {
         twai_start();
-        Serial.println("[CAN] TWAI driver active at 500 kbps (PQ35 bus).");
-    } else {
-        Serial.println("[CAN] Init failed!");
+        Serial.println("[CAN] TWAI driver active at 500 kbps.");
     }
 }
 
-// Active OBD-II diagnostic query
-void sendOBDPIDQuery(uint8_t pid) {
-    twai_message_t tx_msg;
-    tx_msg.identifier = 0x7DF;
-    tx_msg.extd = 0;
-    tx_msg.rtr = 0;
-    tx_msg.data_length_code = 8;
-    tx_msg.data[0] = 0x02;
-    tx_msg.data[1] = 0x01;
-    tx_msg.data[2] = pid;
-    for (int i = 3; i < 8; i++) tx_msg.data[i] = 0x55;
-    twai_transmit(&tx_msg, pdMS_TO_TICKS(5));
+// Lightweight NMEA GPS Line Parser for $GPRMC and $GPGGA sentences
+void parseNMEALine(char* line) {
+    if (strncmp(line, "$GPRMC", 6) == 0) {
+        // Example: $GPRMC,123519,A,4807.038,N,01131.000,E,022.4,084.4,230394,003.1,W*6A
+        char* token;
+        int field = 0;
+        char* p = line;
+        bool valid = false;
+
+        while ((token = strsep(&p, ",")) != NULL) {
+            if (field == 2) { // Status: A=valid, V=warning
+                valid = (token[0] == 'A');
+                g_packet.gps_fix = valid ? 1 : 0;
+            } else if (field == 3 && valid && strlen(token) >= 4) { // Latitude DDMM.MMMM
+                float raw_lat = atof(token);
+                int deg = (int)(raw_lat / 100);
+                float min = raw_lat - (deg * 100);
+                float dec_lat = deg + (min / 60.0f);
+                g_packet.gps_lat_e7 = (int32_t)(dec_lat * 10000000.0f);
+            } else if (field == 4 && valid) { // N or S
+                if (token[0] == 'S') g_packet.gps_lat_e7 = -g_packet.gps_lat_e7;
+            } else if (field == 5 && valid && strlen(token) >= 5) { // Longitude DDDMM.MMMM
+                float raw_lon = atof(token);
+                int deg = (int)(raw_lon / 100);
+                float min = raw_lon - (deg * 100);
+                float dec_lon = deg + (min / 60.0f);
+                g_packet.gps_lon_e7 = (int32_t)(dec_lon * 10000000.0f);
+            } else if (field == 6 && valid) { // E or W
+                if (token[0] == 'W') g_packet.gps_lon_e7 = -g_packet.gps_lon_e7;
+            } else if (field == 7 && valid) { // Speed in knots
+                float knots = atof(token);
+                g_packet.gps_speed_cms = (uint16_t)(knots * 51.4444f); // knots -> cm/s
+            } else if (field == 8 && valid) { // Heading / Track angle
+                float course = atof(token);
+                g_packet.gps_heading_deg = (uint16_t)(course * 10.0f); // 0.1 deg
+            }
+            field++;
+        }
+    } else if (strncmp(line, "$GPGGA", 6) == 0) {
+        // Satellite count & altitude
+        char* token;
+        int field = 0;
+        char* p = line;
+
+        while ((token = strsep(&p, ",")) != NULL) {
+            if (field == 7) { // Satellites in view
+                g_packet.gps_satellites = (uint8_t)atoi(token);
+            } else if (field == 9) { // Altitude (meters)
+                g_packet.gps_alt_m = (int16_t)atof(token);
+            }
+            field++;
+        }
+    }
 }
 
-// Fast CAN Frame Parser for VW PQ35 Broadcasts
 void processCANMessage(const twai_message_t& msg) {
-    // ID 0x280: Engine Data 1 (RPM, Torque, Pedal)
+    // ID 0x280: Engine Data (RPM, Torque, Throttle)
     if (msg.identifier == 0x280 && msg.data_length_code >= 8) {
         g_packet.rpm = (msg.data[3] << 8) | msg.data[2];
         g_packet.throttle_pct = (msg.data[5] * 100) / 255;
-        // Byte 1: Engine Torque (Nm) = (Byte 1 * 1.5f) - 50
         g_packet.engine_torque_nm = (int16_t)((msg.data[1] * 1.5f) - 50.0f);
         return;
     }
 
-    // ID 0x288: Engine Data 2 (Coolant Temp)
+    // ID 0x288: Coolant Temp
     if (msg.identifier == 0x288 && msg.data_length_code >= 8) {
         g_packet.coolant_c = (int8_t)((msg.data[1] * 0.75f) - 48.0f);
         return;
     }
 
-    // ID 0x0C2: Steering Angle Sensor (LWI - G85)
+    // ID 0x0C2: Steering Angle Sensor (G85)
     if (msg.identifier == 0x0C2 && msg.data_length_code >= 4) {
-        // 16-bit signed steering angle in 0.1 deg
         int16_t raw_angle = (msg.data[1] << 8) | msg.data[0];
         g_packet.steering_angle_deg = (int16_t)(raw_angle / 10);
         return;
     }
 
-    // ID 0x1A0: ESP Wheel Speeds & Master Cylinder Brake Pressure
+    // ID 0x1A0: Wheel Speeds & Master Cylinder Brake Pressure
     if (msg.identifier == 0x1A0 && msg.data_length_code >= 8) {
-        // Front Left / Right wheel speed
         g_packet.wheel_speed_fl = ((msg.data[1] << 8) | msg.data[0]);
         g_packet.wheel_speed_fr = ((msg.data[3] << 8) | msg.data[2]);
-        // Brake line pressure (Bar * 10)
         g_packet.brake_pressure_bar = (msg.data[4] * 10);
         g_packet.speed_kmh = (uint8_t)(g_packet.wheel_speed_fl / 100);
         return;
     }
 
-    // ID 0x540 / 0x218: Aisin 09G Automatic Transmission Data
+    // ID 0x540: Aisin 09G Automatic Transmission
     if (msg.identifier == 0x540 && msg.data_length_code >= 8) {
-        // Byte 0: Current Gear (1:1st, 2:2nd, ... 6:6th, 11:P, 12:R, 13:N)
         uint8_t g = msg.data[0] & 0x0F;
-        if (g >= 1 && g <= 6) g_packet.current_gear = 4 + g; // M1..M6
+        if (g >= 1 && g <= 6) g_packet.current_gear = 4 + g;
         else if (g == 11) g_packet.current_gear = 0; // P
         else if (g == 12) g_packet.current_gear = 1; // R
         else if (g == 13) g_packet.current_gear = 2; // N
         else g_packet.current_gear = 3; // D
 
-        // Byte 2: ATF Fluid Temp (°C) = Byte 2 - 40
         g_packet.atf_temp_c = (int8_t)(msg.data[2] - 40);
-
-        // Byte 3: TCC Lockup (bit 2 & 3: 0:Open, 1:Slip, 2:Locked)
         g_packet.tcc_state = (msg.data[3] >> 2) & 0x03;
         return;
     }
 
-    // ID 0x380: BCM Comfort / Door Latches & Lighting
+    // ID 0x380: Doors & Lighting
     if (msg.identifier == 0x380 && msg.data_length_code >= 4) {
-        g_packet.doors_mask = msg.data[0] & 0x3F; // Driver, Pass, RL, RR, Trunk, Hood
-        g_packet.lights_mask = msg.data[1] & 0x3F; // Low, High, Left, Right, Brake
+        g_packet.doors_mask = msg.data[0] & 0x3F;
+        g_packet.lights_mask = msg.data[1] & 0x3F;
         return;
-    }
-
-    // Active Diagnostic OBD-II Responses (0x7E8)
-    if (msg.identifier == 0x7E8 && msg.data_length_code >= 4 && msg.data[1] == 0x41) {
-        uint8_t pid = msg.data[2];
-        uint8_t A = msg.data[3];
-        uint8_t B = (msg.data_length_code >= 5) ? msg.data[4] : 0;
-
-        switch (pid) {
-            case 0x0B: g_packet.map_kpa = A; break;
-            case 0x0F: g_packet.intake_c = (int8_t)(A - 40); break;
-            case 0x10: g_packet.maf_gps = (A << 8) | B; break;
-            case 0x2F: g_packet.fuel_level_pct = (A * 100) / 255; break;
-            case 0x42: g_packet.ecu_mv = (A << 8) | B; break;
-        }
     }
 }
 
 void setup() {
     Serial.begin(115200);
-    Serial.println("\n[INIT] 2013 VW Jetta SE Deep CAN Telemetry Bridge");
+    gpsSerial.begin(9600, SERIAL_8N1, GPS_RX_PIN, GPS_TX_PIN); // NEO-6M GPS on GPIO 16/17
 
     memset(&g_packet, 0, sizeof(g_packet));
-    g_packet.magic = 0x56574341; // 'VWCA'
+    g_packet.magic = 0x56574342; // 'VWCB' Pro V2
     g_packet.ecu_mv = 14200;
-    g_packet.lambda_afr_milli = 1470; // 14.70:1 AFR nominal
-    g_packet.fuel_liters = 45;
+    g_packet.lambda_afr_milli = 1470;
+
+    // Austin, TX default coordinates until satellite lock
+    g_packet.gps_lat_e7 = 302672000;
+    g_packet.gps_lon_e7 = -977431000;
+    g_packet.gps_heading_deg = 900; // East
 
     WiFi.mode(WIFI_AP);
     WiFi.softAP(AP_SSID, AP_PASS, 1, 0, 4);
-    Serial.print("[WIFI] SoftAP: ");
-    Serial.println(AP_SSID);
-
     udp.begin(UDP_PORT);
     setupCAN();
+    Serial.println("[INIT] Pro V2.0 CAN + GPS Bridge Ready.");
 }
 
 void loop() {
+    // 1. Process GPS Serial Stream from NEO-6M
+    static char gps_buf[128];
+    static int gps_idx = 0;
+    while (gpsSerial.available()) {
+        char c = gpsSerial.read();
+        if (c == '\n' || c == '\r') {
+            if (gps_idx > 0) {
+                gps_buf[gps_idx] = '\0';
+                parseNMEALine(gps_buf);
+                gps_idx = 0;
+            }
+        } else if (gps_idx < sizeof(gps_buf) - 1) {
+            gps_buf[gps_idx++] = c;
+        }
+    }
+
+    // 2. Process Jetta CAN Bus Messages
     twai_message_t rx_msg;
     while (twai_receive(&rx_msg, 0) == ESP_OK) {
         processCANMessage(rx_msg);
     }
 
-    // Periodic OBD queries for secondary metrics
-    static uint32_t last_obd = 0;
-    static uint8_t cycle = 0;
+    // 3. 50Hz UDP Telemetry Broadcast to 3DS
     uint32_t now = millis();
-
-    if (now - last_obd >= 60) {
-        last_obd = now;
-        const uint8_t pids[] = { 0x0B, 0x0F, 0x10, 0x2F, 0x42 };
-        sendOBDPIDQuery(pids[cycle]);
-        cycle = (cycle + 1) % (sizeof(pids) / sizeof(pids[0]));
-    }
-
-    // Broadcast 50Hz high-speed packet over UDP to 3DS
     if (now - s_last_broadcast >= 20) {
         s_last_broadcast = now;
         g_packet.packet_seq = ++s_seq;

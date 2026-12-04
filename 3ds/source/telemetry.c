@@ -29,7 +29,6 @@ const char* telemetry_get_gear_string(vag_gear_t gear) {
     return "-";
 }
 
-// Full PID Metadata Registry
 static const pid_metadata_t s_pid_metadata[PID_COUNT] = {
     [PID_NONE] = { PID_NONE, "", "---", "None", "", "", 0, 100, 80, 95 },
     [PID_ENGINE_RPM] = { PID_ENGINE_RPM, "010C", "RPM", "Engine Speed", "RPM", "RPM", 0, 7000, 5800, 6200 },
@@ -53,14 +52,14 @@ static const pid_metadata_t s_pid_metadata[PID_COUNT] = {
     [PID_DISTANCE_MIL] = { PID_DISTANCE_MIL, "0121", "MIL_D", "Dist With CEL", "km", "mi", 0, 10000, 50, 100 },
     [PID_BATTERY_VOLTAGE_ELM] = { PID_BATTERY_VOLTAGE_ELM, "ATRV", "BATT", "Battery Voltage", "V", "V", 9, 16, 11.8f, 15.2f },
 
-    // Aisin 09G Automatic Transmission
+    // Transmission
     [PID_CURRENT_GEAR] = { PID_CURRENT_GEAR, "GEAR", "GEAR", "Current Gear", "", "", 0, 10, 0, 0 },
     [PID_TARGET_GEAR] = { PID_TARGET_GEAR, "TGEAR", "T-GEAR", "Target Gear", "", "", 0, 10, 0, 0 },
     [PID_ATF_TEMP] = { PID_ATF_TEMP, "ATFT", "ATF", "Trans Fluid Temp", "°C", "°F", 0, 260, 215, 235 },
     [PID_TCC_SLIP_RPM] = { PID_TCC_SLIP_RPM, "TCC_S", "TCC-SLIP", "Torque Conv Slip", "RPM", "RPM", -500, 2500, 1000, 1500 },
     [PID_TCC_LOCKUP_STATE] = { PID_TCC_LOCKUP_STATE, "TCC", "TCC", "TCC Lockup State", "", "", 0, 2, 0, 0 },
 
-    // Chassis, Handling & Dynamics
+    // Chassis & Dynamics
     [PID_WHEEL_SPEED_FL] = { PID_WHEEL_SPEED_FL, "W_FL", "FL-SPD", "Front Left Speed", "km/h", "MPH", 0, 160, 85, 120 },
     [PID_WHEEL_SPEED_FR] = { PID_WHEEL_SPEED_FR, "W_FR", "FR-SPD", "Front Right Speed", "km/h", "MPH", 0, 160, 85, 120 },
     [PID_WHEEL_SPEED_RL] = { PID_WHEEL_SPEED_RL, "W_RL", "RL-SPD", "Rear Left Speed", "km/h", "MPH", 0, 160, 85, 120 },
@@ -72,7 +71,7 @@ static const pid_metadata_t s_pid_metadata[PID_COUNT] = {
     [PID_YAW_RATE] = { PID_YAW_RATE, "YAW", "YAW", "Yaw Rotation Rate", "°/s", "°/s", -100, 100, 50, 80 },
     [PID_ESP_INTERVENTION] = { PID_ESP_INTERVENTION, "ESP", "ESP", "Traction / ESP", "", "", 0, 1, 0, 1 },
 
-    // 2.5L 07K Deep Engine Telemetry
+    // 2.5L 07K Engine
     [PID_CYL1_KNOCK] = { PID_CYL1_KNOCK, "KNK1", "KNK-1", "Cyl 1 Knock Retard", "°", "°", 0, 15, 3.0f, 6.0f },
     [PID_CYL2_KNOCK] = { PID_CYL2_KNOCK, "KNK2", "KNK-2", "Cyl 2 Knock Retard", "°", "°", 0, 15, 3.0f, 6.0f },
     [PID_CYL3_KNOCK] = { PID_CYL3_KNOCK, "KNK3", "KNK-3", "Cyl 3 Knock Retard", "°", "°", 0, 15, 3.0f, 6.0f },
@@ -96,7 +95,16 @@ static const pid_metadata_t s_pid_metadata[PID_COUNT] = {
     // Climate & HVAC
     [PID_AC_PRESSURE] = { PID_AC_PRESSURE, "AC_P", "AC-PRES", "A/C Line Pressure", "Bar", "PSI", 0, 30, 24, 28 },
     [PID_AC_TORQUE_LOAD] = { PID_AC_TORQUE_LOAD, "AC_T", "AC-LOAD", "A/C Torque Drag", "Nm", "lb-ft", 0, 20, 12, 16 },
-    [PID_EVAP_TEMP] = { PID_EVAP_TEMP, "EVAP", "EVAP-T", "Evaporator Temp", "°C", "°F", -5, 30, 18, 25 }
+    [PID_EVAP_TEMP] = { PID_EVAP_TEMP, "EVAP", "EVAP-T", "Evaporator Temp", "°C", "°F", -5, 30, 18, 25 },
+
+    // Satellite GPS Navigation Metrics
+    [PID_GPS_LATITUDE] = { PID_GPS_LATITUDE, "LAT", "LAT", "GPS Latitude", "°", "°", -90, 90, 0, 0 },
+    [PID_GPS_LONGITUDE] = { PID_GPS_LONGITUDE, "LON", "LON", "GPS Longitude", "°", "°", -180, 180, 0, 0 },
+    [PID_GPS_HEADING] = { PID_GPS_HEADING, "HEAD", "HEADING", "Compass Heading", "°", "°", 0, 360, 0, 0 },
+    [PID_GPS_SPEED] = { PID_GPS_SPEED, "GSPD", "GPS-SPD", "GPS Ground Speed", "km/h", "MPH", 0, 160, 85, 120 },
+    [PID_GPS_ALTITUDE] = { PID_GPS_ALTITUDE, "ALT", "ALT", "Elevation Altitude", "m", "ft", -100, 5000, 0, 0 },
+    [PID_GPS_SATELLITES] = { PID_GPS_SATELLITES, "SATS", "SATS", "Satellites Locked", "", "", 0, 24, 0, 0 },
+    [PID_GPS_FIX_STATUS] = { PID_GPS_FIX_STATUS, "FIX", "FIX", "GPS Fix Status", "", "", 0, 1, 0, 0 }
 };
 
 const pid_metadata_t* telemetry_get_metadata(obd_pid_id_t pid) {
@@ -115,6 +123,7 @@ float telemetry_get_value(obd_pid_id_t pid, units_system_t units) {
             case PID_WHEEL_SPEED_FR:
             case PID_WHEEL_SPEED_RL:
             case PID_WHEEL_SPEED_RR:
+            case PID_GPS_SPEED:
                 return val * 0.621371f; // km/h -> MPH
             case PID_COOLANT_TEMP:
             case PID_INTAKE_TEMP:
@@ -138,6 +147,8 @@ float telemetry_get_value(obd_pid_id_t pid, units_system_t units) {
                 return val * 0.737562f; // Nm -> lb-ft
             case PID_FUEL_LITERS:
                 return val * 0.264172f; // L -> gal
+            case PID_GPS_ALTITUDE:
+                return val * 3.28084f; // Meters -> Feet
             case PID_DISTANCE_MIL:
                 return val * 0.621371f;
             default:
@@ -175,7 +186,6 @@ static void update_peaks(void) {
     if (g_telemetry.values[PID_CALCULATED_TORQUE] > g_telemetry.peak_torque)
         g_telemetry.peak_torque = g_telemetry.values[PID_CALCULATED_TORQUE];
 
-    // Push into G-trail buffer for friction circle
     g_telemetry.g_trail_x[g_telemetry.g_trail_head] = g_telemetry.values[PID_G_FORCE_LAT];
     g_telemetry.g_trail_y[g_telemetry.g_trail_head] = g_telemetry.values[PID_G_FORCE_LON];
     g_telemetry.g_trail_head = (g_telemetry.g_trail_head + 1) % G_TRAIL_LENGTH;
@@ -184,14 +194,14 @@ static void update_peaks(void) {
 void telemetry_init(void) {
     memset(&g_telemetry, 0, sizeof(g_telemetry));
     g_telemetry.conn_status = CONN_DISCONNECTED;
-    snprintf(g_telemetry.status_message, sizeof(g_telemetry.status_message), "Initializing Network...");
+    snprintf(g_telemetry.status_message, sizeof(g_telemetry.status_message), "Initializing Pro V2.0 Network...");
 
     s_soc_buffer = (u32*)memalign(SOC_ALIGN, SOC_BUFFERSIZE);
     if (s_soc_buffer) {
         Result ret = socInit(s_soc_buffer, SOC_BUFFERSIZE);
         if (R_SUCCEEDED(ret)) {
             s_soc_initialized = true;
-            snprintf(g_telemetry.status_message, sizeof(g_telemetry.status_message), "SOC Ready. Ready to connect.");
+            snprintf(g_telemetry.status_message, sizeof(g_telemetry.status_message), "SOC Ready. Listening for ESP32 CAN+GPS.");
         }
     }
 
@@ -247,7 +257,7 @@ static void update_esp32_mode(void) {
         }
 
         g_telemetry.conn_status = CONN_CONNECTING;
-        snprintf(g_telemetry.status_message, sizeof(g_telemetry.status_message), "Listening for ESP32 UDP on :%u",
+        snprintf(g_telemetry.status_message, sizeof(g_telemetry.status_message), "Listening on :%u",
                  ntohs(bind_addr.sin_port));
     }
 
@@ -256,9 +266,9 @@ static void update_esp32_mode(void) {
     socklen_t sender_len = sizeof(sender);
 
     ssize_t len = recvfrom(s_socket_fd, &pkt, sizeof(pkt), 0, (struct sockaddr*)&sender, &sender_len);
-    if (len == sizeof(esp32_telemetry_packet_t) && pkt.magic == 0x56574341) { // 'VWCA'
+    if (len == sizeof(esp32_telemetry_packet_t) && pkt.magic == 0x56574342) { // 'VWCB' Pro V2
         g_telemetry.conn_status = CONN_CONNECTED;
-        snprintf(g_telemetry.status_message, sizeof(g_telemetry.status_message), "ESP32 CAN Bridge Live (50Hz)");
+        snprintf(g_telemetry.status_message, sizeof(g_telemetry.status_message), "ESP32 CAN+GPS Live (50Hz)");
 
         // Engine
         g_telemetry.values[PID_ENGINE_RPM]          = (float)pkt.rpm / 4.0f;
@@ -313,6 +323,15 @@ static void update_esp32_mode(void) {
         g_telemetry.values[PID_AC_TORQUE_LOAD]      = (float)pkt.ac_torque_nm;
         g_telemetry.values[PID_EVAP_TEMP]           = (float)pkt.evap_temp_c;
 
+        // Live Satellite GPS Navigation
+        g_telemetry.values[PID_GPS_LATITUDE]        = (float)pkt.gps_lat_e7 / 10000000.0f;
+        g_telemetry.values[PID_GPS_LONGITUDE]       = (float)pkt.gps_lon_e7 / 10000000.0f;
+        g_telemetry.values[PID_GPS_HEADING]         = (float)pkt.gps_heading_deg / 10.0f;
+        g_telemetry.values[PID_GPS_SPEED]           = ((float)pkt.gps_speed_cms / 100.0f) * 3.6f; // cm/s -> km/h
+        g_telemetry.values[PID_GPS_ALTITUDE]        = (float)pkt.gps_alt_m;
+        g_telemetry.values[PID_GPS_SATELLITES]      = (float)pkt.gps_satellites;
+        g_telemetry.values[PID_GPS_FIX_STATUS]      = (float)pkt.gps_fix;
+
         g_telemetry.cel_active = (pkt.flags & 0x01) != 0;
         g_telemetry.dtc_count  = pkt.dtc_count;
         g_telemetry.packets_received++;
@@ -326,7 +345,6 @@ void telemetry_update(void) {
 }
 
 void telemetry_request_dtcs(void) {
-    // Handled via ESP32 CAN query in Pro
 }
 
 void telemetry_clear_dtcs(void) {

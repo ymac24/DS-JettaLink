@@ -1,12 +1,12 @@
 #---------------------------------------------------------------------------------
-# 2013 VW Jetta SE 3DS Live Telemetry & Diagnostics (Pro Edition)
+# 2013 VW Jetta SE 3DS Live Telemetry, Sat-Nav & Jukebox (Pro V2.0)
 # Uses devkitARM, libctru, citro2d, citro3d
 #---------------------------------------------------------------------------------
 
-TARGET      := jetta_telemetry_pro
-APP_TITLE   := VW Jetta 3DS Telemetry Pro
+TARGET      := jetta_telemetry_pro_v2
+APP_TITLE   := VW Jetta 3DS Pro V2.0
 APP_AUTHOR  := Antigravity
-APP_DESC    := Deep CAN Telemetry & Diagnostics for 2013 Jetta 2.5L SE
+APP_DESC    := Deep CAN Telemetry, Sat-Nav & SD Jukebox for 2013 Jetta 2.5L
 
 BUILD       := build
 SOURCES     := source

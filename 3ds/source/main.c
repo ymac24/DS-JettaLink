@@ -5,6 +5,8 @@
 #include "telemetry.h"
 #include "theme.h"
 #include "layout_manager.h"
+#include "navigation.h"
+#include "audio_player.h"
 #include "ui.h"
 #include "qr_manager.h"
 
@@ -28,6 +30,8 @@ int main(int argc, char* argv[]) {
     ui_init();
     qr_manager_init();
     telemetry_init();
+    nav_init();
+    audio_init();
 
     while (aptMainLoop()) {
         hidScanInput();
@@ -41,6 +45,8 @@ int main(int argc, char* argv[]) {
         hidTouchRead(&touch);
 
         telemetry_update();
+        nav_update();
+        audio_update();
         qr_manager_update();
 
         ui_handle_keys(kDown);
@@ -69,6 +75,8 @@ int main(int argc, char* argv[]) {
         C3D_FrameEnd();
     }
 
+    audio_cleanup();
+    nav_cleanup();
     telemetry_cleanup();
     qr_manager_cleanup();
     ui_cleanup();

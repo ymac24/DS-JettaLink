@@ -16,7 +16,7 @@ extern "C" {
 // Connection Modes
 typedef enum {
     CONN_MODE_ELM327_WIFI  = 0, // Option A: ELM327 Wi-Fi adapter
-    CONN_MODE_ESP32_BRIDGE = 1  // Option B: High-speed ESP32 CAN Bridge (50Hz)
+    CONN_MODE_ESP32_BRIDGE = 1  // Option B: High-speed ESP32 CAN + GPS Bridge (50Hz)
 } connection_mode_t;
 
 // Connection Status
@@ -30,8 +30,8 @@ typedef enum {
 
 // Measurement Units
 typedef enum {
-    UNITS_IMPERIAL = 0, // MPH, °F, PSI, lb-ft, Bar
-    UNITS_METRIC   = 1  // km/h, °C, kPa, Nm, Bar
+    UNITS_IMPERIAL = 0, // MPH, °F, PSI, lb-ft, Bar, Miles
+    UNITS_METRIC   = 1  // km/h, °C, kPa, Nm, Bar, Kilometers
 } units_system_t;
 
 // Door Status Bitmasks (PID_DOOR_STATUS_MASK)
@@ -72,7 +72,7 @@ typedef enum {
     GEAR_M6 = 10
 } vag_gear_t;
 
-// Comprehensive PID and Extended VW CAN Telemetry IDs
+// Comprehensive PID and Extended VW CAN & GPS Telemetry IDs
 typedef enum {
     PID_NONE = 0,
     
@@ -143,10 +143,18 @@ typedef enum {
     PID_AC_TORQUE_LOAD,             // A/C Compressor Absorbed Torque (Nm)
     PID_EVAP_TEMP,                  // A/C Evaporator Temp (°C or °F)
 
+    // --- Live Satellite GPS Navigation Data (From ESP32 NEO-6M) ---
+    PID_GPS_LATITUDE,               // Decimal Latitude (e.g. 30.2672 N)
+    PID_GPS_LONGITUDE,              // Decimal Longitude (e.g. -97.7431 W)
+    PID_GPS_HEADING,                // Compass Heading Course (0.0° - 359.9°)
+    PID_GPS_SPEED,                  // True Ground Speed (Doppler GPS)
+    PID_GPS_ALTITUDE,               // Elevation (Meters or Feet)
+    PID_GPS_SATELLITES,             // Satellites in view/locked (e.g. 9)
+    PID_GPS_FIX_STATUS,             // 0: No Fix, 1: 2D/3D Satellite Lock
+
     PID_COUNT                       // Total number of supported metrics
 } obd_pid_id_t;
 
-// PID Metadata Definition
 typedef struct {
     obd_pid_id_t id;
     const char* code_str;
@@ -160,7 +168,6 @@ typedef struct {
     float redline_val;
 } pid_metadata_t;
 
-// Live Vehicle Telemetry State
 typedef struct {
     float values[PID_COUNT];
     bool  available[PID_COUNT];
@@ -194,11 +201,11 @@ typedef struct {
     uint16_t            target_port;
 } vehicle_telemetry_t;
 
-// Comprehensive 64-Byte Binary Telemetry Packet for Option B (ESP32 High-Speed Bridge via UDP)
+// Comprehensive 80-Byte Binary Telemetry Packet for Option B (ESP32 CAN + GPS via UDP)
 #pragma pack(push, 1)
 typedef struct {
-    uint32_t magic;             // 0x56574341 ('VWCA')
-    uint16_t packet_seq;        // Sequence counter
+    uint32_t magic;             // 0x56574342 ('VWCB' Pro V2)
+    uint16_t packet_seq;
     
     // Engine Core
     uint16_t rpm;               // RPM * 4
@@ -216,7 +223,7 @@ typedef struct {
     uint16_t ecu_mv;            // Millivolts (e.g. 14200 = 14.2V)
     
     // Transmission (09G)
-    uint8_t  current_gear;      // vag_gear_t (P, R, N, D, S, M1..M6)
+    uint8_t  current_gear;      // 0:P, 1:R, 2:N, 3:D, 4:S, 5-10: M1..M6
     uint8_t  target_gear;
     int8_t   atf_temp_c;        // Transmission Fluid Temp °C
     int16_t  tcc_slip_rpm;      // Slip RPM
@@ -249,13 +256,21 @@ typedef struct {
     uint8_t  ac_torque_nm;      // A/C Compressor Absorbed Torque (Nm)
     int8_t   evap_temp_c;       // Evaporator Temp °C
 
-    uint8_t  dtc_count;         // Active DTCs
+    // Satellite GPS Navigation Data (From ESP32 NEO-6M Module)
+    int32_t  gps_lat_e7;        // Latitude * 10,000,000
+    int32_t  gps_lon_e7;        // Longitude * 10,000,000
+    uint16_t gps_heading_deg;   // Heading in 0.1 deg (0 - 3600)
+    uint16_t gps_speed_cms;     // Speed in cm/s
+    int16_t  gps_alt_m;         // Altitude in meters
+    uint8_t  gps_satellites;    // Satellite count
+    uint8_t  gps_fix;           // 0: No Fix, 1: 2D/3D Lock
+
+    uint8_t  dtc_count;
     uint8_t  flags;             // bit 0: CEL active, bit 1: ESP active
-    uint16_t checksum;          // Packet validation checksum
+    uint16_t checksum;
 } esp32_telemetry_packet_t;
 #pragma pack(pop)
 
-// API Functions
 void telemetry_init(void);
 void telemetry_cleanup(void);
 void telemetry_set_mode(connection_mode_t mode, const char* ip, uint16_t port);

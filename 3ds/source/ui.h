@@ -6,6 +6,8 @@
 #include "telemetry.h"
 #include "theme.h"
 #include "layout_manager.h"
+#include "navigation.h"
+#include "audio_player.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -13,7 +15,8 @@ extern "C" {
 
 typedef enum {
     TAB_GAUGES = 0,
-    TAB_DYNAMICS,
+    TAB_NAVIGATION,
+    TAB_MUSIC_JUKEBOX,
     TAB_SCALE,
     TAB_STYLES,
     TAB_SHARE_QR,
