@@ -3,6 +3,16 @@
 # Uses devkitARM, libctru, citro2d, citro3d
 #---------------------------------------------------------------------------------
 
+DEVKITPRO   ?= /opt/devkitpro
+DEVKITARM   ?= $(DEVKITPRO)/devkitARM
+export PATH := $(DEVKITARM)/bin:$(DEVKITPRO)/tools/bin:$(PATH)
+
+PREFIX      := arm-none-eabi-
+CC          := $(PREFIX)gcc
+CXX         := $(PREFIX)g++
+AS          := $(PREFIX)as
+AR          := $(PREFIX)ar
+OBJCOPY     := $(PREFIX)objcopy
 TARGET      := jetta_telemetry_v3_2_bluetooth
 APP_TITLE   := VW Jetta 3DS v3.2_Bluetooth
 APP_AUTHOR  := Antigravity
