@@ -27,8 +27,7 @@ jobs:
           curl -fsSL -o /tmp/3ds_tools/bannertool.zip \
             https://github.com/Epicpkmn11/bannertool/releases/download/v1.2.2/bannertool.zip
           unzip -q /tmp/3ds_tools/bannertool.zip -d /tmp/3ds_tools/bt
-          BT_BIN=$(find /tmp/3ds_tools/bt -type f -name bannertool | grep -i linux | head -n 1)
-          cp "$BT_BIN" /usr/local/bin/bannertool
+          cp /tmp/3ds_tools/bt/linux-x86_64/bannertool /usr/local/bin/bannertool
           chmod +x /usr/local/bin/bannertool
 
           curl -fsSL -o /tmp/3ds_tools/makerom.zip \
@@ -38,6 +37,7 @@ jobs:
           cp "$MR_BIN" /usr/local/bin/makerom
           chmod +x /usr/local/bin/makerom
           rm -rf /tmp/3ds_tools
+          ls -lh /usr/local/bin/bannertool /usr/local/bin/makerom
 
       - name: Build 3DS ELF, SMDH, and 3DSX
         run: |
@@ -46,19 +46,19 @@ jobs:
 
       - name: Package .3ds (CCI) and .cia via bannertool + makerom
         run: |
-          bannertool makebanner \
+          /usr/local/bin/bannertool makebanner \
             -i 3ds/assets/banner.png \
             -a 3ds/assets/audio.wav \
             -o 3ds/build/banner.bnr
 
-          bannertool makesmdh \
+          /usr/local/bin/bannertool makesmdh \
             -s "VW Jetta 3DS" \
             -l "VW Jetta 3DS v3.2_Bluetooth" \
             -p "Antigravity" \
             -i 3ds/assets/icon.png \
             -o 3ds/build/icon.icn
 
-          makerom -f cci \
+          /usr/local/bin/makerom -f cci \
             -o 3ds/jetta_telemetry_v3_2_bluetooth.3ds \
             -rsf 3ds/assets/template.rsf \
             -target t \
@@ -67,7 +67,7 @@ jobs:
             -icon 3ds/build/icon.icn \
             -banner 3ds/build/banner.bnr
 
-          makerom -f cia \
+          /usr/local/bin/makerom -f cia \
             -o 3ds/jetta_telemetry_v3_2_bluetooth.cia \
             -rsf 3ds/assets/template.rsf \
             -target t \
