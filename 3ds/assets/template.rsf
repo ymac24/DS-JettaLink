@@ -22,10 +22,6 @@ Option:
   MediaFootPadding        : false
 
 AccessControlInfo:
-  IdealProcessor                : 0
-  AffinityMask                  : 1
-  Priority                      : 16
-  MaxCpu                        : 0x9E
   CoreVersion                   : 2
   DescVersion                   : 2
   ReleaseKernelMajor            : "02"
@@ -34,6 +30,21 @@ AccessControlInfo:
   FileSystemAccess:
    - DirectSdmc
    - DirectSdmcWrite
+  IdealProcessor                : 0
+  AffinityMask                  : 1
+  Priority                      : 16
+  MaxCpu                        : 0x9E
+  HandleTableSize               : 0x200
+  DisableDebug                  : false
+  EnableForceDebug              : false
+  CanWriteSharedPage            : true
+  CanUsePrivilegedPriority      : false
+  CanUseNonAlphabetAndNumber    : true
+  PermitMainFunctionArgument    : true
+  CanShareDeviceMemory          : true
+  RunnableOnSleep               : false
+  SpecialMemoryArrange          : true
+  ResourceLimitCategory         : APPLICATION
   MemoryType                    : Application
   SystemMode                    : 64MB
   SystemModeExt                 : 124MB
