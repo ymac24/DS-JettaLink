@@ -2,7 +2,7 @@ name: Build 3DS Jetta Telemetry (v3.2_Bluetooth)
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [ main, master, v3.2_Bluetooth ]
   pull_request:
   workflow_dispatch:
 
