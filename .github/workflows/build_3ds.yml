@@ -1,0 +1,87 @@
+name: Build 3DS Jetta Telemetry (v3.2_Bluetooth)
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: devkitpro/devkitarm:latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Install Packaging Utilities (curl, unzip)
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends curl unzip
+
+      - name: Download bannertool & makerom (Linux x86_64)
+        run: |
+          mkdir -p /tmp/3ds_tools
+          curl -fsSL -o /tmp/3ds_tools/bannertool.zip \
+            https://github.com/Epicpkmn11/bannertool/releases/download/v1.2.2/bannertool.zip
+          unzip -q /tmp/3ds_tools/bannertool.zip -d /tmp/3ds_tools/bt
+          BT_BIN=$(find /tmp/3ds_tools/bt -type f -name bannertool | grep -i linux | head -n 1)
+          cp "$BT_BIN" /usr/local/bin/bannertool
+          chmod +x /usr/local/bin/bannertool
+
+          curl -fsSL -o /tmp/3ds_tools/makerom.zip \
+            https://github.com/3DSGuy/Project_CTR/releases/download/makerom-v0.18.4/makerom-v0.18.4-ubuntu_x86_64.zip
+          unzip -q /tmp/3ds_tools/makerom.zip -d /tmp/3ds_tools/mr
+          MR_BIN=$(find /tmp/3ds_tools/mr -type f -name makerom | head -n 1)
+          cp "$MR_BIN" /usr/local/bin/makerom
+          chmod +x /usr/local/bin/makerom
+          rm -rf /tmp/3ds_tools
+
+      - name: Build 3DS ELF, SMDH, and 3DSX
+        run: |
+          cd 3ds
+          make
+
+      - name: Package .3ds (CCI) and .cia via bannertool + makerom
+        run: |
+          bannertool makebanner \
+            -i 3ds/assets/banner.png \
+            -a 3ds/assets/audio.wav \
+            -o 3ds/build/banner.bnr
+
+          bannertool makesmdh \
+            -s "VW Jetta 3DS" \
+            -l "VW Jetta 3DS v3.2_Bluetooth" \
+            -p "Antigravity" \
+            -i 3ds/assets/icon.png \
+            -o 3ds/build/icon.icn
+
+          makerom -f cci \
+            -o 3ds/jetta_telemetry_v3_2_bluetooth.3ds \
+            -rsf 3ds/assets/template.rsf \
+            -target t \
+            -exefslogo \
+            -elf 3ds/jetta_telemetry_v3_2_bluetooth.elf \
+            -icon 3ds/build/icon.icn \
+            -banner 3ds/build/banner.bnr
+
+          makerom -f cia \
+            -o 3ds/jetta_telemetry_v3_2_bluetooth.cia \
+            -rsf 3ds/assets/template.rsf \
+            -target t \
+            -exefslogo \
+            -elf 3ds/jetta_telemetry_v3_2_bluetooth.elf \
+            -icon 3ds/build/icon.icn \
+            -banner 3ds/build/banner.bnr
+
+      - name: Upload 3DS Executable Artifacts (.3ds, .cia, .3dsx, .smdh)
+        uses: actions/upload-artifact@v4
+        with:
+          name: VW_Jetta_3DS_Telemetry_v3_2_Bluetooth
+          path: |
+            3ds/jetta_telemetry_v3_2_bluetooth.3ds
+            3ds/jetta_telemetry_v3_2_bluetooth.cia
+            3ds/jetta_telemetry_v3_2_bluetooth.3dsx
+            3ds/jetta_telemetry_v3_2_bluetooth.smdh
