@@ -113,7 +113,7 @@ int main(int argc, char* argv[]) {
             C2D_TargetClear(bottom, C2D_Color32(15, 20, 30, 255));
             C2D_SceneBegin(bottom);
             ui_render_hw_selector_bottom();
-            C3D_FrameEnd();
+            C3D_FrameEnd(0);
             continue;
         }
 
@@ -335,7 +335,7 @@ int main(int argc, char* argv[]) {
             ui_render_bottom_screen();
         }
 
-        C3D_FrameEnd();
+        C3D_FrameEnd(0);
     }
 
     // Clean Subsystem Shutdown (Join Core 1 first, flush CSV & pending SD saves, restore LCD)
