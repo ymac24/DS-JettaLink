@@ -4,9 +4,12 @@
 #include "audio_player.h"
 #include "sound_synth.h"
 #include "dead_reckoning.h"
+#include "safety_monitor.h"
+#include "speed_limit.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <ctype.h>
 #include <math.h>
 
 #define DEG2RAD (3.14159265f / 180.0f)
@@ -572,6 +575,20 @@ void nav_update(void) {
              "sdmc:/maps/%d/%d/%d.png", g_nav.map_zoom, tile_x, tile_y);
 }
 
+static bool nav_contains_ci(const char* haystack, const char* needle) {
+    if (!haystack || !needle || !*needle) return false;
+    for (; *haystack; haystack++) {
+        const char* h = haystack;
+        const char* n = needle;
+        while (*h && *n && tolower((unsigned char)*h) == tolower((unsigned char)*n)) {
+            h++;
+            n++;
+        }
+        if (*n == '\0') return true;
+    }
+    return false;
+}
+
 // Built-in Offline Address Database Search (Method 3)
 int nav_search_address_offline(const char* query, nav_search_result_t* out_results, int max_results) {
     if (!query || strlen(query) == 0 || !out_results) return 0;
@@ -593,8 +610,8 @@ int nav_search_address_offline(const char* query, nav_search_result_t* out_resul
 
     for (int i = 0; i < db_size && count < max_results; i++) {
         // Case-insensitive substring match
-        if (strcasestr(s_local_db[i].title, query) != NULL ||
-            strcasestr(s_local_db[i].address_full, query) != NULL) {
+        if (nav_contains_ci(s_local_db[i].title, query) ||
+            nav_contains_ci(s_local_db[i].address_full, query)) {
             memcpy(&out_results[count], &s_local_db[i], sizeof(nav_search_result_t));
             count++;
         }
@@ -715,7 +732,7 @@ void nav_render_turn_banner(float x, float y, float w, float h) {
         char sat_str[64];
         snprintf(sat_str, sizeof(sat_str), "GPS Sats: %d Lock | Ready to Navigate", sats);
         C2D_DrawRectSolid(x + 10, y + 8, 0.4f, 10, 10, (sats >= 4) ? C2D_Color32(0, 230, 100, 255) : pal->warn_color);
-        nav_draw_label(x + 28.0f, y + 6.0f, 0.4f, 0.45f, high_contrast ? C2D_Color32(255, 255, 255, 255) : pal->text_color, sat_str);
+        nav_draw_label(x + 28.0f, y + 6.0f, 0.4f, 0.45f, high_contrast ? C2D_Color32(255, 255, 255, 255) : pal->text_primary, sat_str);
         return;
     }
 
@@ -752,7 +769,7 @@ void nav_render_turn_banner(float x, float y, float w, float h) {
     }
 
     // Street Name & Distance text (High Contrast Bold)
-    u32 street_col = high_contrast ? C2D_Color32(255, 255, 255, 255) : pal->text_color;
+    u32 street_col = high_contrast ? C2D_Color32(255, 255, 255, 255) : pal->text_primary;
     u32 dist_col = high_contrast ? C2D_Color32(255, 215, 0, 255) : C2D_Color32(0, 220, 255, 255);
     nav_draw_label(x + 54.0f, y + 6.0f, 0.4f, high_contrast ? 0.54f : 0.50f, street_col, step->street_name);
     nav_draw_label(x + 54.0f, y + 24.0f, 0.4f, high_contrast ? 0.46f : 0.42f, dist_col, dist_str);
