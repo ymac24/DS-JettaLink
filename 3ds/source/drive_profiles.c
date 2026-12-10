@@ -49,7 +49,7 @@ static void init_default_profiles(void) {
     g_drive_profiles.slots[2].valid                      = true;
     strncpy(g_drive_profiles.slots[2].name, "Sport", sizeof(g_drive_profiles.slots[2].name) - 1);
     g_drive_profiles.slots[2].style                      = (uint8_t)LAYOUT_RACE_SWEEP;
-    g_drive_profiles.slots[2].theme                      = (uint8_t)THEME_GTI_RED;
+    g_drive_profiles.slots[2].theme                      = (uint8_t)THEME_GTI_CLARK_PLAID;
     g_drive_profiles.slots[2].split_left_pane            = (uint8_t)SPLIT_PANE_TELEMETRY_DIALS;
     g_drive_profiles.slots[2].split_right_pane           = (uint8_t)SPLIT_PANE_GFORCE_DYNAMICS;
     g_drive_profiles.slots[2].synth_master_enabled       = true;
