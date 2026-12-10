@@ -6,15 +6,20 @@ BasicInfo:
   Logo                    : Homebrew
 
 TitleInfo:
-  UniqueId                : 0x000F3200
+  UniqueId                : 0xF3200
   Category                : Application
+
+CardInfo:
+  MediaSize               : 128MB
+  MediaType               : Card1
+  CardDevice              : None
 
 Option:
   UseOnSD                 : true
   EnableCompress          : true
   FreeProductCode         : true
   EnableCrypt             : false
-  MediaFootPadding        : true
+  MediaFootPadding        : false
 
 AccessControlInfo:
   IdealProcessor                : 0
@@ -173,4 +178,4 @@ SystemControlInfo:
   StackSize     : 0x00040000
   RemasterVersion : 0
   SaveDataSize  : 0KB
-  JumpId        : 0x000400000F320000L
+  JumpId        : 0x00040000000F3200L

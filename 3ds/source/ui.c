@@ -68,7 +68,7 @@ void ui_init(void) {
             s_dial_baked_ready = false;
             continue;
         }
-        s_dial_rt[i] = C3D_RenderTargetCreateFromTex(&s_dial_tex[i], GPU_TEXFACE_2D, 0, -1);
+        s_dial_rt[i] = C3D_RenderTargetCreateFromTex(&s_dial_tex[i], GPU_TEXFACE_2D, 0, (C3D_DEPTHTYPE)-1);
         if (!s_dial_rt[i]) {
             s_dial_baked_ready = false;
             continue;
