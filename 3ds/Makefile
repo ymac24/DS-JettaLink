@@ -24,7 +24,7 @@ INCLUDES    := include $(SOURCES)
 
 ARCH        := -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft
 CFLAGS      := -g -Wall -O3 -ffunction-sections -fdata-sections -mword-relocations \
-               -fomit-frame-pointer -ffast-math \
+               -fomit-frame-pointer -ffast-math -D__3DS__ \
                $(ARCH)
 
 CXXFLAGS    := $(CFLAGS) -fno-rtti -fno-exceptions -std=gnu++17
